@@ -59,7 +59,17 @@ class ArgusService : Service() {
             return START_NOT_STICKY
         }
         if (!foreground) return START_NOT_STICKY
+        if (intent?.action == ACTION_MIC) {
+            // The app is in the foreground (the user just pressed talk), so the microphone type may be added.
+            runCatching {
+                startForeground(
+                    ID, notification(graph.engine.state.value),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
+                )
+            }.onFailure { Log.w("Argus", "Microphone service type refused", it) }
+        }
         graph.engine.ensureLoaded()
+        graph.speech.ensureLoaded()
         return START_STICKY
     }
 
@@ -101,9 +111,15 @@ class ArgusService : Service() {
         private const val CHANNEL = "argus_ready"
         private const val ID = 1
         private const val ACTION_STOP = "dev.argus.app.STOP"
+        private const val ACTION_MIC = "dev.argus.app.MIC"
 
         fun start(context: Context) {
             context.startForegroundService(Intent(context, ArgusService::class.java))
+        }
+
+        /** Keeps the microphone usable if the user leaves the app mid-turn. Call while the app is visible. */
+        fun useMicrophone(context: Context) {
+            context.startForegroundService(Intent(context, ArgusService::class.java).setAction(ACTION_MIC))
         }
     }
 }

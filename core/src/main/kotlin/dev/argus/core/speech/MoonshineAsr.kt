@@ -32,6 +32,9 @@ class MoonshineAsr(val size: Size, private val modelDir: File) : AutoCloseable {
         }
     }
 
+    /** True when the model files are already on the phone (no network). */
+    fun isModelPresent(): Boolean = AssetDownloader().isModelPresent(modelDir, ModelSpec.stt("en", size.arch, false))
+
     /** Returns load seconds. */
     fun load(): Double {
         val t0 = System.nanoTime()
@@ -108,6 +111,51 @@ class MoonshineAsr(val size: Size, private val modelDir: File) : AutoCloseable {
         } finally {
             transcriber.removeListener(listener)
             transcriber.freeStream(stream)
+        }
+    }
+
+    /**
+     * A live transcription: [push] microphone audio as it arrives, read partial text through
+     * [onText], and [finish] when the speaker is done. One thread at a time.
+     */
+    inner class Stream(private val onText: (String) -> Unit = {}) : AutoCloseable {
+        private val handle = transcriber.createStream()
+        private val lines = sortedMapOf<Long, String>()
+        private val listener = java.util.function.Consumer<TranscriptEvent> { ev ->
+            ev.accept(object : TranscriptEventListener() {
+                override fun onLineTextChanged(e: TranscriptEvent.LineTextChanged) {
+                    if (e.streamHandle == handle) update(e.line.id, e.line.text)
+                }
+                override fun onLineCompleted(e: TranscriptEvent.LineCompleted) {
+                    if (e.streamHandle == handle) update(e.line.id, e.line.text)
+                }
+            })
+        }
+
+        init {
+            transcriber.addListener(listener)
+            transcriber.startStream(handle)
+        }
+
+        private fun update(id: Long, text: String) {
+            val all = synchronized(lines) {
+                lines[id] = text
+                lines.values.joinToString(" ") { it.trim() }.trim()
+            }
+            onText(all)
+        }
+
+        fun push(samples: FloatArray, sampleRate: Int = 16000) = transcriber.addAudioToStream(handle, samples, sampleRate)
+
+        /** Flushes the open line and returns the whole transcript. */
+        fun finish(): String {
+            transcriber.stopStream(handle)
+            return synchronized(lines) { lines.values.joinToString(" ") { it.trim() }.trim() }
+        }
+
+        override fun close() {
+            transcriber.removeListener(listener)
+            transcriber.freeStream(handle)
         }
     }
 

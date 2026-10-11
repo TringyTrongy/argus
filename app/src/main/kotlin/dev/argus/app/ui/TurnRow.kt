@@ -235,6 +235,18 @@ private fun Details(d: TurnDetails, modifier: Modifier) {
             Text(stringResource(R.string.details_total, "%.1f".format(total / 1000)), style = label, color = ink)
         }
         Spacer(Modifier.height(8.dp))
+        d.spokenMs?.let {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(stringResource(R.string.details_spoken), style = row, color = ink)
+                Text(stringResource(R.string.details_after_you, "%.1f".format(it / 1000)), style = row.copy(fontWeight = FontWeight.Medium), color = scheme.onSurface)
+            }
+        }
+        d.heardMs?.let {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(stringResource(R.string.details_heard), style = row, color = ink)
+                Text(stringResource(R.string.details_after_you, "%.1f".format(it / 1000)), style = row.copy(fontWeight = FontWeight.Medium), color = scheme.onSurface)
+            }
+        }
         d.prefillTokens?.let {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(stringResource(R.string.details_reading), style = row, color = ink)

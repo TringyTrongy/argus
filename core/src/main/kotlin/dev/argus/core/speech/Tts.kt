@@ -55,6 +55,9 @@ class SherpaTts(
     private var tts: OfflineTts? = null
     private var reference: Pcm? = null
 
+    /** Output sample rate once loaded (Kokoro: 24 kHz). */
+    val sampleRate: Int get() = checkNotNull(tts) { "TTS not loaded" }.sampleRate()
+
     override fun load(): Double {
         val t0 = System.nanoTime()
         fun f(name: String) = File(dir, name).absolutePath

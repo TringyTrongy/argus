@@ -19,6 +19,7 @@ import dev.argus.core.llm.LlmChat
 import dev.argus.core.llm.Part
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -50,19 +51,40 @@ class Assistant(
     private var chatGeneration = -1
 
     @Volatile private var stopRequested = false
+    /** Set by [interrupt]: how much of the reply was spoken before the user cut in. */
+    @Volatile private var interruptedAt: Int? = null
 
-    fun send(text: String, image: Uri? = null) {
-        if (_activity.value != Activity.IDLE) return
-        if (text.isBlank() && image == null) return
+    /** Callbacks for a spoken turn: the voice loop speaks the reply as it streams. */
+    class Hooks(
+        val onReplyCreated: (replyId: String) -> Unit = {},
+        val onDelta: (String) -> Unit = {},
+        /** The reply is complete (or failed or stopped); [ok] is false when nothing should be spoken. */
+        val onComplete: (ok: Boolean) -> Unit = {},
+    )
+
+    /** The turn in flight. A new turn waits for it, e.g. after a barge-in cancelled it. */
+    private var job: Job? = null
+
+    fun send(text: String, image: Uri? = null, hooks: Hooks? = null) {
+        if (text.isBlank() && image == null) {
+            hooks?.onComplete?.invoke(false)
+            return
+        }
+        val previous = job
         _activity.value = Activity.THINKING
-        stopRequested = false
-        scope.launch {
+        job = scope.launch {
+            previous?.join()
+            _activity.value = Activity.THINKING
+            stopRequested = false
+            interruptedAt = null
             val reply = Turn(speaker = Speaker.ARGUS, text = "", status = TurnStatus.STREAMING)
+            var ok = false
             try {
                 val imageFile = image?.let { importImage(it) }
                 val prior = store.current.value
                 store.addTurn(Turn(speaker = Speaker.USER, text = text.trim(), imagePath = imageFile?.absolutePath))
                 store.addTurn(reply)
+                hooks?.onReplyCreated?.invoke(reply.id)
                 val model = (engine.state.value as? EngineState.Ready)?.model ?: error("The model isn't ready yet")
                 val parts = buildList {
                     imageFile?.let { add(Part.ImageFile(it)) }
@@ -70,21 +92,34 @@ class Assistant(
                 }
                 val result = engine.run { e ->
                     val c = chatFor(e, prior)
-                    c.send(parts) { delta -> store.updateTurn(reply.id) { it.copy(text = it.text + delta) } }
+                    c.send(parts) { delta ->
+                        store.updateTurn(reply.id) { it.copy(text = (it.text + delta).trimStart()) }
+                        hooks?.onDelta?.invoke(delta)
+                    }
                 }
+                val cut = interruptedAt
                 // After a stop the runtime's conversation state is uncertain; rebuild it from history next turn.
-                if (stopRequested) engine.run { dropChat() }
+                if (stopRequested || cut != null) engine.run { dropChat() }
                 val s = result.stats
                 store.updateTurn(reply.id, persist = true) {
                     it.copy(
                         text = result.text.trim().ifEmpty { it.text.trim() },
-                        status = if (stopRequested) TurnStatus.STOPPED else TurnStatus.DONE,
+                        status = when {
+                            cut != null -> TurnStatus.INTERRUPTED
+                            stopRequested -> TurnStatus.STOPPED
+                            else -> TurnStatus.DONE
+                        },
+                        spokenChars = cut,
                         details = TurnDetails(model, s.wallTtftMs, s.wallFirstSentenceMs, s.wallTotalMs, s.decodeTokPerSec, s.prefillTokens),
                     )
                 }
+                ok = !stopRequested && cut == null
             } catch (t: Throwable) {
-                if (stopRequested) {
-                    store.updateTurn(reply.id, persist = true) { it.copy(status = TurnStatus.STOPPED) }
+                val cut = interruptedAt
+                if (stopRequested || cut != null) {
+                    store.updateTurn(reply.id, persist = true) {
+                        it.copy(status = if (cut != null) TurnStatus.INTERRUPTED else TurnStatus.STOPPED, spokenChars = cut)
+                    }
                 } else {
                     Log.e(TAG, "Turn failed", t)
                     // The model conversation may be in a bad state; start a fresh one next time.
@@ -93,6 +128,7 @@ class Assistant(
                 }
             } finally {
                 _activity.value = Activity.IDLE
+                hooks?.onComplete?.invoke(ok)
             }
         }
     }
@@ -102,6 +138,28 @@ class Assistant(
         if (_activity.value == Activity.IDLE) return
         stopRequested = true
         chat?.cancel()
+    }
+
+    /**
+     * The user spoke over the reply [replyId] after [spokenChars] characters had been heard. Stops
+     * the reply if it is still being written and marks it at the cut.
+     */
+    fun interrupt(replyId: String, spokenChars: Int) {
+        if (_activity.value != Activity.IDLE) {
+            interruptedAt = spokenChars
+            chat?.cancel()
+        } else {
+            store.updateTurn(replyId, persist = true) {
+                if (it.status == TurnStatus.DONE) it.copy(status = TurnStatus.INTERRUPTED, spokenChars = spokenChars) else it
+            }
+            // The model heard the whole reply in its context; rebuild from history so it only "said" what was spoken.
+            reset()
+        }
+    }
+
+    /** Adds voice timings to a finished reply. */
+    fun annotate(replyId: String, change: (TurnDetails) -> TurnDetails) {
+        store.updateTurn(replyId, persist = true) { t -> t.details?.let { t.copy(details = change(it)) } ?: t }
     }
 
     /** Forgets the model-side conversation, e.g. after the user switches or clears conversations. */
@@ -145,7 +203,9 @@ class Assistant(
         for (t in usable.asReversed()) {
             val text = buildString {
                 if (t.imagePath != null) append("[The user shared an image here.] ")
-                append(t.text)
+                val spoken = t.spokenChars
+                if (t.status == TurnStatus.INTERRUPTED && spoken != null) append(t.text.take(spoken)).append(" [interrupted]")
+                else append(t.text)
             }
             if (chars + text.length > HISTORY_CHARS) break
             chars += text.length

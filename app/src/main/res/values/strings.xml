@@ -48,7 +48,16 @@
     <string name="mark_interrupted">You spoke over this answer</string>
     <string name="mark_failed">Something went wrong: %1$s</string>
     <string name="mark_online">Used the internet</string>
-    <string name="voice_soon">Voice arrives in the next build. Type for now.</string>
+    <string name="caption_listening">listening</string>
+    <string name="caption_speaking">speaking · tap to stop</string>
+    <string name="not_heard">Didn’t catch that</string>
+    <string name="voice_missing">Voice needs its speech models. Push them with scripts\\push-models.ps1.</string>
+    <string name="voice_loading">Voice is still warming up</string>
+    <string name="voice_failed">Voice stopped: %1$s</string>
+    <string name="mic_denied">Argus needs the microphone to listen</string>
+    <string name="details_heard">Heard you</string>
+    <string name="details_spoken">First word spoken</string>
+    <string name="details_after_you">%1$s s after you stopped</string>
     <string name="cleared">Conversation cleared</string>
     <string name="deleted">Conversation deleted</string>
     <string name="undo">Undo</string>

@@ -24,6 +24,10 @@ data class TurnDetails(
     val decodeTokPerSec: Double?,
     val prefillTokens: Int?,
     val usedInternet: Boolean = false,
+    /** Spoken turns: from the end of the user's speech to the final transcript. */
+    val heardMs: Double? = null,
+    /** Spoken turns: from the end of the user's speech to Argus's first audio. The 3-second target. */
+    val spokenMs: Double? = null,
 )
 
 data class Turn(

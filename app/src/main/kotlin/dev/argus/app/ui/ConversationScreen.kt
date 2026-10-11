@@ -1,5 +1,7 @@
 package dev.argus.app.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.graphics.ImageDecoder
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -13,6 +15,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -115,9 +118,13 @@ import dev.argus.app.R
 import dev.argus.app.chat.Activity
 import dev.argus.app.data.ConversationSummary
 import dev.argus.app.data.Speaker
+import dev.argus.app.data.Turn
 import dev.argus.app.engine.EngineState
 import dev.argus.app.settings.HistoryMode
 import dev.argus.app.ui.theme.ArgusTheme
+import dev.argus.app.voice.SpeechState
+import dev.argus.app.voice.VoiceEvent
+import dev.argus.app.voice.VoiceState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -156,7 +163,37 @@ fun ConversationScreen(
         onSharedConsumed()
     }
 
-    val voiceSoon = stringResource(R.string.voice_soon)
+    val notHeard = stringResource(R.string.not_heard)
+    val voiceMissing = stringResource(R.string.voice_missing)
+    val voiceLoading = stringResource(R.string.voice_loading)
+    val voiceFailed = stringResource(R.string.voice_failed, "%s")
+    val micDenied = stringResource(R.string.mic_denied)
+
+    LaunchedEffect(Unit) {
+        vm.voiceEvents.collect { e ->
+            when (e) {
+                VoiceEvent.NotHeard -> snackbar.showSnackbar(notHeard)
+                is VoiceEvent.Failed -> snackbar.showSnackbar(voiceFailed.format(e.message))
+            }
+        }
+    }
+
+    fun talk() {
+        when (val sp = ui.speech) {
+            is SpeechState.Missing -> { vm.checkSpeech(); scope.launch { snackbar.showSnackbar(voiceMissing) } }
+            is SpeechState.Failed -> { vm.checkSpeech(); scope.launch { snackbar.showSnackbar(voiceFailed.format(sp.message)) } }
+            SpeechState.Loading, SpeechState.Unloaded -> { vm.checkSpeech(); scope.launch { snackbar.showSnackbar(voiceLoading) } }
+            SpeechState.Ready -> vm.talk()
+        }
+    }
+    val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) talk() else scope.launch { snackbar.showSnackbar(micDenied) }
+    }
+    val context = LocalContext.current
+    fun onTalk() {
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) talk()
+        else askMic.launch(Manifest.permission.RECORD_AUDIO)
+    }
     val clearedText = stringResource(R.string.cleared)
     val deletedText = stringResource(R.string.deleted)
     val undoText = stringResource(R.string.undo)
@@ -232,17 +269,21 @@ fun ConversationScreen(
             Column(Modifier.fillMaxSize().padding(pad).imePadding()) {
                 val list = rememberLazyListState()
                 val turns = ui.conversation.turns
+                // What the user is saying right now, as a pending row at the end of the scale.
+                val listeningRow = if (ui.voice == VoiceState.LISTENING && ui.partial.isNotBlank()) {
+                    remember(ui.partial) { Turn(id = "listening", speaker = Speaker.USER, text = ui.partial + "\u2026") }
+                } else null
                 val reading by remember { derivedStateOf { list.canScrollForward && list.firstVisibleItemIndex > 0 } }
                 val compact = typing || reading
 
-                Instrument(ui, compact)
+                Instrument(ui, compact, vm.voiceLevel)
 
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     when {
                         ui.engine is EngineState.MissingModel -> MissingModel(ui.modelsDir, vm::checkModel)
                         ui.engine is EngineState.Failed -> ModelFailed((ui.engine as EngineState.Failed).message, vm::checkModel)
-                        turns.isEmpty() -> EmptyConversation(onTry = { vm.send(it, null) }, enabled = ui.engine is EngineState.Ready)
+                        turns.isEmpty() && listeningRow == null -> EmptyConversation(onTry = { vm.send(it, null) }, enabled = ui.engine is EngineState.Ready)
                         else -> LazyColumn(
                             state = list,
                             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 16.dp),
@@ -256,22 +297,23 @@ fun ConversationScreen(
                                     expanded = expandedTurn == t.id,
                                     onToggle = { expandedTurn = if (expandedTurn == t.id) null else t.id },
                                 )
-                                if (i != turns.lastIndex) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                if (i != turns.lastIndex || listeningRow != null) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             }
+                            listeningRow?.let { live -> item(key = "listening") { TurnRow(live, latest = false, expanded = false, onToggle = {}) } }
                         }
                     }
                 }
 
                 // Follow the conversation as it grows, unless the user has scrolled up to read.
                 val lastText = turns.lastOrNull()?.text?.length ?: 0
-                LaunchedEffect(turns.size, lastText) {
-                    if (turns.isNotEmpty() && !reading) list.scrollToItem(turns.lastIndex, Int.MAX_VALUE)
+                val rows = turns.size + if (listeningRow != null) 1 else 0
+                LaunchedEffect(rows, lastText, ui.partial.length) {
+                    if (rows > 0 && !reading) list.scrollToItem(rows - 1, Int.MAX_VALUE)
                 }
 
                 val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
                     if (uri != null) { attached = uri; typing = true }
                 }
-                val context = LocalContext.current
                 var cameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
                 val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
                     if (ok) { attached = cameraUri; typing = true }
@@ -283,7 +325,7 @@ fun ConversationScreen(
                     takePhoto.launch(uri)
                 }
                 val ready = ui.engine is EngineState.Ready
-                val thinking = ui.activity != Activity.IDLE
+                val thinking = ui.activity != Activity.IDLE || ui.voice == VoiceState.THINKING || ui.voice == VoiceState.SPEAKING
 
                 if (typing) {
                     TypingRow(
@@ -303,7 +345,8 @@ fun ConversationScreen(
                     KeyRow(
                         talkEnabled = ready,
                         thinking = thinking,
-                        onTalk = { scope.launch { snackbar.showSnackbar(voiceSoon) } },
+                        listening = ui.voice == VoiceState.LISTENING,
+                        onTalk = ::onTalk,
                         onStop = vm::stop,
                         onType = { typing = true },
                         onChoosePhoto = { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
@@ -370,9 +413,14 @@ private fun Overflow(history: Boolean, onNew: () -> Unit, onConversations: () ->
 // ---- Instrument: the grille and its caption ----------------------------------------------------
 
 @Composable
-private fun Instrument(ui: UiState, compact: Boolean) {
+private fun Instrument(ui: UiState, compact: Boolean, voiceLevel: () -> Float) {
+    val live = ui.voice == VoiceState.LISTENING || ui.voice == VoiceState.SPEAKING
+    val level = if (live) voiceLevel else null
     val caption = when {
         ui.online -> stringResource(R.string.caption_online)
+        ui.voice == VoiceState.LISTENING -> stringResource(R.string.caption_listening)
+        ui.voice == VoiceState.SPEAKING -> stringResource(R.string.caption_speaking)
+        ui.voice == VoiceState.THINKING -> stringResource(R.string.caption_thinking)
         ui.activity == Activity.THINKING -> stringResource(R.string.caption_thinking)
         ui.engine is EngineState.Loading -> stringResource(R.string.caption_loading, (ui.engine as EngineState.Loading).model)
         ui.engine is EngineState.MissingModel -> stringResource(R.string.caption_missing)
@@ -387,7 +435,7 @@ private fun Instrument(ui: UiState, compact: Boolean) {
             exit = shrinkVertically(tween(250)) + fadeOut(tween(120)),
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(top = 4.dp, bottom = 10.dp)) {
-                Grille(ui.field, label = label)
+                Grille(ui.field, label = label, level = level)
                 Spacer(Modifier.height(10.dp))
                 Text(caption, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -398,7 +446,7 @@ private fun Instrument(ui: UiState, compact: Boolean) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                GrilleBand(ui.field, Modifier.weight(1f))
+                GrilleBand(ui.field, Modifier.weight(1f), level = level)
                 Text(caption, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             }
         }
@@ -411,6 +459,7 @@ private fun Instrument(ui: UiState, compact: Boolean) {
 private fun KeyRow(
     talkEnabled: Boolean,
     thinking: Boolean,
+    listening: Boolean,
     onTalk: () -> Unit,
     onStop: () -> Unit,
     onType: () -> Unit,
@@ -423,7 +472,7 @@ private fun KeyRow(
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         SideKey(Icons.Outlined.Keyboard, stringResource(R.string.cd_type), onType)
-        TalkKey(enabled = talkEnabled || thinking, thinking = thinking, onClick = if (thinking) onStop else onTalk)
+        TalkKey(enabled = talkEnabled || thinking, thinking = thinking, listening = listening, onClick = if (thinking) onStop else onTalk)
         ImageKey(onChoosePhoto, onTakePhoto)
     }
 }
@@ -435,7 +484,19 @@ private fun SideKey(icon: ImageVector, description: String, onClick: () -> Unit)
 
 /** The one orange key. */
 @Composable
-private fun TalkKey(enabled: Boolean, thinking: Boolean, onClick: () -> Unit) {
+private fun TalkKey(enabled: Boolean, thinking: Boolean, listening: Boolean, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    // While listening, a ring around the key says the mic is open; pressing again ends the turn.
+    Box(
+        Modifier.size(112.dp).then(
+            if (listening) Modifier.border(2.dp, scheme.primary.copy(alpha = 0.5f), CircleShape) else Modifier,
+        ),
+        contentAlignment = Alignment.Center,
+    ) { TalkKeyFace(enabled, thinking, onClick) }
+}
+
+@Composable
+private fun TalkKeyFace(enabled: Boolean, thinking: Boolean, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Surface(
         onClick = onClick,

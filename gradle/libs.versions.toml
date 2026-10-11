@@ -10,6 +10,7 @@ litertlm = "0.18.0"
 moonshine = "0.1.5"
 sherpaOnnx = "1.13.8"
 gson = "2.14.0"
+junit = "4.13.2"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -28,6 +29,7 @@ litertlm-android = { module = "com.google.ai.edge.litertlm:litertlm-android", ve
 moonshine-voice = { module = "ai.moonshine:moonshine-voice", version.ref = "moonshine" }
 sherpa-onnx = { module = "com.k2fsa.sherpa.onnx:sherpa-onnx-static", version.ref = "sherpaOnnx" }
 gson = { module = "com.google.code.gson:gson", version.ref = "gson" }
+junit = { module = "junit:junit", version.ref = "junit" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

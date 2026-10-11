@@ -54,5 +54,18 @@ class SileroVad(
         return lastEnd
     }
 
+    /**
+     * Speech probability (0..1) for one [WINDOW]-sample frame of 16 kHz audio. Streaming: the model keeps
+     * state across calls, so call [reset] between utterances.
+     */
+    fun probability(frame: FloatArray): Float = vad.compute(frame)
+
+    fun reset() = vad.reset()
+
     override fun close() = vad.release()
+
+    companion object {
+        /** Samples per frame for [probability]: 32 ms at 16 kHz. */
+        const val WINDOW = 512
+    }
 }

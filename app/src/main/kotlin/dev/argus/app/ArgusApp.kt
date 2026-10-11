@@ -7,6 +7,8 @@ import dev.argus.app.data.ConversationStore
 import dev.argus.app.engine.EngineHost
 import dev.argus.app.net.NetworkTracker
 import dev.argus.app.settings.Settings
+import dev.argus.app.voice.SpeechHost
+import dev.argus.app.voice.VoiceLoop
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -30,6 +32,8 @@ class AppGraph(context: Context) {
     val store = ConversationStore(File(context.filesDir, "conversations"), settings)
     val engine = EngineHost(context, settings, scope)
     val assistant = Assistant(context, engine, store, scope)
+    val speech = SpeechHost(context, scope)
+    val voice = VoiceLoop(context, speech, engine, assistant)
 }
 
 val Context.graph: AppGraph get() = (applicationContext as ArgusApp).graph
