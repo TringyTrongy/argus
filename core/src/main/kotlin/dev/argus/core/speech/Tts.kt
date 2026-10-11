@@ -1,0 +1,196 @@
+package dev.argus.core.speech
+
+import android.content.Context
+import android.os.Bundle
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import com.k2fsa.sherpa.onnx.GenerationConfig
+import com.k2fsa.sherpa.onnx.OfflineTts
+import com.k2fsa.sherpa.onnx.OfflineTtsConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsKokoroModelConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsPocketModelConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsSupertonicModelConfig
+import dev.argus.core.audio.Pcm
+import dev.argus.core.audio.Wav
+import java.io.File
+import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/** Timing of one synthesis call. */
+data class TtsStats(
+    val firstAudioMs: Double,
+    val totalMs: Double,
+    val audioSeconds: Double,
+) {
+    val rtf: Double get() = if (audioSeconds > 0) totalMs / 1000 / audioSeconds else Double.NaN
+}
+
+interface SpeechSynth : AutoCloseable {
+    val name: String
+    /** Returns load seconds. Blocking. */
+    fun load(): Double
+    /** Synthesises [text]; [onAudio] receives chunks as they are produced. Blocking. */
+    fun synthesize(text: String, onAudio: (FloatArray, Int) -> Unit = { _, _ -> }): TtsStats
+}
+
+/** sherpa-onnx offline TTS: Kokoro, Pocket TTS or Supertonic, from a model directory. */
+class SherpaTts(val kind: Kind, private val dir: File, private val speakerId: Int = 0, private val threads: Int = 4) : SpeechSynth {
+
+    enum class Kind { KOKORO, POCKET, SUPERTONIC }
+
+    override val name = "sherpa-${kind.name.lowercase()}"
+    private var tts: OfflineTts? = null
+    private var reference: Pcm? = null
+
+    override fun load(): Double {
+        val t0 = System.nanoTime()
+        fun f(name: String) = File(dir, name).absolutePath
+        val model = when (kind) {
+            Kind.KOKORO -> OfflineTtsModelConfig(
+                kokoro = OfflineTtsKokoroModelConfig(
+                    model = f("model.int8.onnx"),
+                    voices = f("voices.bin"),
+                    tokens = f("tokens.txt"),
+                    dataDir = f("espeak-ng-data"),
+                    lexicon = "${f("lexicon-us-en.txt")},${f("lexicon-zh.txt")}",
+                    dictDir = f("dict"),
+                ),
+                numThreads = threads,
+            )
+            Kind.POCKET -> OfflineTtsModelConfig(
+                pocket = OfflineTtsPocketModelConfig(
+                    lmFlow = f("lm_flow.int8.onnx"),
+                    lmMain = f("lm_main.int8.onnx"),
+                    encoder = f("encoder.onnx"),
+                    decoder = f("decoder.int8.onnx"),
+                    textConditioner = f("text_conditioner.onnx"),
+                    vocabJson = f("vocab.json"),
+                    tokenScoresJson = f("token_scores.json"),
+                ),
+                numThreads = threads,
+            )
+            Kind.SUPERTONIC -> OfflineTtsModelConfig(
+                supertonic = OfflineTtsSupertonicModelConfig(
+                    durationPredictor = f("duration_predictor.int8.onnx"),
+                    textEncoder = f("text_encoder.int8.onnx"),
+                    vectorEstimator = f("vector_estimator.int8.onnx"),
+                    vocoder = f("vocoder.int8.onnx"),
+                    ttsJson = f("tts.json"),
+                    unicodeIndexer = f("unicode_indexer.bin"),
+                    voiceStyle = f("voice.bin"),
+                ),
+                numThreads = threads,
+            )
+        }
+        tts = OfflineTts(null, OfflineTtsConfig(model = model))
+        // Pocket TTS clones a voice from a reference clip shipped with the model.
+        if (kind == Kind.POCKET) reference = Wav.read(File(dir, "test_wavs/bria.wav"))
+        return (System.nanoTime() - t0) / 1e9
+    }
+
+    override fun synthesize(text: String, onAudio: (FloatArray, Int) -> Unit): TtsStats {
+        val engine = checkNotNull(tts) { "TTS not loaded" }
+        val rate = engine.sampleRate()
+        val t0 = System.nanoTime()
+        var first = 0L
+        var samples = 0L
+        val callback: (FloatArray) -> Int = { chunk ->
+            if (first == 0L) first = System.nanoTime()
+            samples += chunk.size
+            onAudio(chunk, rate)
+            1 // keep going
+        }
+        val ref = reference
+        val audio = if (ref != null) {
+            engine.generateWithConfigAndCallback(
+                text,
+                GenerationConfig(referenceAudio = ref.samples, referenceSampleRate = ref.sampleRate),
+                callback,
+            )
+        } else {
+            engine.generateWithCallback(text, speakerId, 1.0f, callback)
+        }
+        val end = System.nanoTime()
+        if (samples == 0L) samples = audio.samples.size.toLong()
+        return TtsStats(
+            firstAudioMs = ((if (first == 0L) end else first) - t0) / 1e6,
+            totalMs = (end - t0) / 1e6,
+            audioSeconds = samples.toDouble() / rate,
+        )
+    }
+
+    override fun close() {
+        tts?.release()
+        tts = null
+    }
+}
+
+/**
+ * Android's built-in TextToSpeech (whatever engine the user has, usually Google Speech Services).
+ * Audio is synthesised to a file so the first-audio time comes from [UtteranceProgressListener.onAudioAvailable].
+ */
+class SystemTts(private val context: Context, private val locale: Locale = Locale.US) : SpeechSynth {
+
+    override val name = "android-system"
+    private var tts: TextToSpeech? = null
+    var engineName: String? = null
+        private set
+
+    override fun load(): Double {
+        val t0 = System.nanoTime()
+        val ready = CountDownLatch(1)
+        var status = TextToSpeech.ERROR
+        val engine = TextToSpeech(context.applicationContext) { s -> status = s; ready.countDown() }
+        check(ready.await(15, TimeUnit.SECONDS) && status == TextToSpeech.SUCCESS) { "System TTS failed to initialise" }
+        engine.language = locale
+        engineName = engine.defaultEngine
+        tts = engine
+        return (System.nanoTime() - t0) / 1e9
+    }
+
+    /** True when the voice for [locale] is installed for offline use. */
+    fun isOffline(locale: Locale): Boolean {
+        val engine = tts ?: return false
+        return engine.voices.orEmpty().any { it.locale.language == locale.language && !it.isNetworkConnectionRequired }
+    }
+
+    override fun synthesize(text: String, onAudio: (FloatArray, Int) -> Unit): TtsStats {
+        val engine = checkNotNull(tts) { "TTS not loaded" }
+        val out = File.createTempFile("argus-tts", ".wav", context.cacheDir)
+        val done = CountDownLatch(1)
+        var first = 0L
+        var bytes = 0L
+        var rate = 24000
+        val id = "u${System.nanoTime()}"
+        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {}
+            override fun onBeginSynthesis(utteranceId: String?, sampleRateInHz: Int, audioFormat: Int, channelCount: Int) {
+                rate = sampleRateInHz
+            }
+            override fun onAudioAvailable(utteranceId: String?, audio: ByteArray) {
+                if (first == 0L) first = System.nanoTime()
+                bytes += audio.size
+            }
+            override fun onDone(utteranceId: String?) = done.countDown()
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) = done.countDown()
+            override fun onError(utteranceId: String?, errorCode: Int) = done.countDown()
+        })
+        val t0 = System.nanoTime()
+        engine.synthesizeToFile(text, Bundle(), out, id)
+        done.await(60, TimeUnit.SECONDS)
+        val end = System.nanoTime()
+        val pcm = runCatching { Wav.read(out) }.getOrNull()
+        out.delete()
+        pcm?.let { onAudio(it.samples, it.sampleRate) }
+        val seconds = pcm?.seconds ?: (bytes / 2.0 / rate)
+        return TtsStats(((if (first == 0L) end else first) - t0) / 1e6, (end - t0) / 1e6, seconds)
+    }
+
+    override fun close() {
+        tts?.shutdown()
+        tts = null
+    }
+}
