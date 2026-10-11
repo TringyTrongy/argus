@@ -48,6 +48,36 @@
                 android:value="Keeps the on-device language model loaded in memory so the assistant answers without a multi-second reload." />
         </service>
 
+        <!-- Default digital assistant: the power-button long press opens ArgusSession over the current app. -->
+        <service
+            android:name=".assist.ArgusInteractionService"
+            android:exported="true"
+            android:label="@string/assist_label"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <meta-data
+                android:name="android.voice_interaction"
+                android:resource="@xml/interaction_service" />
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".assist.ArgusSessionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
+        <service
+            android:name=".assist.StubRecognitionService"
+            android:exported="true"
+            android:label="@string/assist_label">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data
+                android:name="android.speech"
+                android:resource="@xml/recognition_service" />
+        </service>
+
         <!-- Camera captures land here and are shared with the camera app through a content URI. -->
         <provider
             android:name="androidx.core.content.FileProvider"

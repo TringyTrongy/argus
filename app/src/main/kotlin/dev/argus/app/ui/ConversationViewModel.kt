@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.argus.app.chat.Activity
+import dev.argus.app.chat.ScreenContext
 import dev.argus.app.data.Conversation
 import dev.argus.app.data.ConversationSummary
 import dev.argus.app.engine.EngineState
@@ -63,7 +64,10 @@ class ConversationViewModel(app: Application) : AndroidViewModel(app) {
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState(modelsDir = g.engine.modelsDir.absolutePath))
 
-    fun send(text: String, image: Uri?) = g.assistant.send(text, image)
+    /** Set in the assist overlay so typed questions carry the screen as well. */
+    var screenContext: (() -> ScreenContext?)? = null
+
+    fun send(text: String, image: Uri?) = g.assistant.send(text, image, screen = screenContext?.invoke())
     fun stop() {
         if (g.voice.state.value != VoiceState.IDLE) g.voice.tap() else g.assistant.stop()
     }

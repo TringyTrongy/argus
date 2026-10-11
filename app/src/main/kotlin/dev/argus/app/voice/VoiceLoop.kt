@@ -3,6 +3,7 @@ package dev.argus.app.voice
 import android.content.Context
 import android.util.Log
 import dev.argus.app.chat.Assistant
+import dev.argus.app.chat.ScreenContext
 import dev.argus.app.engine.ArgusService
 import dev.argus.app.engine.EngineHost
 import dev.argus.app.engine.EngineState
@@ -54,6 +55,9 @@ class VoiceLoop(
     private val _events = MutableSharedFlow<VoiceEvent>(extraBufferCapacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val events: SharedFlow<VoiceEvent> = _events.asSharedFlow()
 
+    /** Set by the assist overlay: the screen the user is asking about. */
+    @Volatile var screenContext: (() -> ScreenContext?)? = null
+
     /** Silence after speech that ends the turn. */
     @Volatile var hangoverMs = 400
 
@@ -101,6 +105,14 @@ class VoiceLoop(
                 endSession()
             }
         }
+    }
+
+    /** Stops everything: listening, thinking and speaking. */
+    fun cancel() {
+        if (!sessionOpen) return
+        out?.stop()
+        if (_state.value == VoiceState.THINKING || _state.value == VoiceState.SPEAKING) assistant.stop()
+        endSession()
     }
 
     /** Voice can run: both the model and the speech models are loaded. */
@@ -233,6 +245,7 @@ class VoiceLoop(
         val chunker = SpeechChunker { speaker.say(it) }
         assistant.send(
             text,
+            screen = screenContext?.invoke(),
             hooks = Assistant.Hooks(
                 onReplyCreated = { replyId = it },
                 onDelta = chunker::add,

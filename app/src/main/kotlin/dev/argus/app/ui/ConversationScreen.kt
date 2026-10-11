@@ -361,7 +361,7 @@ fun ConversationScreen(
 // ---- Top bar ---------------------------------------------------------------------------------
 
 @Composable
-private fun StatusLamp(ui: UiState) {
+internal fun StatusLamp(ui: UiState) {
     val scheme = MaterialTheme.colorScheme
     val text = if (ui.online) stringResource(R.string.status_online) else when (val e = ui.engine) {
         is EngineState.Ready -> stringResource(R.string.status_ready, e.model.substringAfterLast(' '))
@@ -478,13 +478,13 @@ private fun KeyRow(
 }
 
 @Composable
-private fun SideKey(icon: ImageVector, description: String, onClick: () -> Unit) {
+internal fun SideKey(icon: ImageVector, description: String, onClick: () -> Unit) {
     FilledTonalIconButton(onClick = onClick, modifier = Modifier.size(56.dp)) { Icon(icon, description) }
 }
 
 /** The one orange key. */
 @Composable
-private fun TalkKey(enabled: Boolean, thinking: Boolean, listening: Boolean, onClick: () -> Unit) {
+internal fun TalkKey(enabled: Boolean, thinking: Boolean, listening: Boolean, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     // While listening, a ring around the key says the mic is open; pressing again ends the turn.
     Box(
@@ -539,7 +539,7 @@ private fun ImageKey(onChoosePhoto: () -> Unit, onTakePhoto: () -> Unit, small: 
 }
 
 @Composable
-private fun TypingRow(
+internal fun TypingRow(
     draft: String,
     onDraft: (String) -> Unit,
     attached: Uri?,
@@ -551,6 +551,7 @@ private fun TypingRow(
     onSend: () -> Unit,
     onStop: () -> Unit,
     onVoice: () -> Unit,
+    showImageKey: Boolean = true,
 ) {
     val scheme = MaterialTheme.colorScheme
     val focus = remember { FocusRequester() }
@@ -558,7 +559,7 @@ private fun TypingRow(
     Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 10.dp)) {
         if (attached != null) AttachedImage(attached, onRemoveImage)
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ImageKey(onChoosePhoto, onTakePhoto, small = true)
+            if (showImageKey) ImageKey(onChoosePhoto, onTakePhoto, small = true)
             TextField(
                 value = draft,
                 onValueChange = onDraft,

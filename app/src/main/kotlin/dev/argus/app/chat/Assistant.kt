@@ -29,6 +29,9 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
 
+/** What the user is looking at when they asked: from the assist overlay. Stays on the phone. */
+class ScreenContext(val screenshot: Bitmap?, val text: String?)
+
 /** What Argus is doing right now. The voice states (listening, speaking) arrive in Milestone 3. */
 enum class Activity { IDLE, THINKING }
 
@@ -65,7 +68,7 @@ class Assistant(
     /** The turn in flight. A new turn waits for it, e.g. after a barge-in cancelled it. */
     private var job: Job? = null
 
-    fun send(text: String, image: Uri? = null, hooks: Hooks? = null) {
+    fun send(text: String, image: Uri? = null, hooks: Hooks? = null, screen: ScreenContext? = null) {
         if (text.isBlank() && image == null) {
             hooks?.onComplete?.invoke(false)
             return
@@ -80,15 +83,20 @@ class Assistant(
             val reply = Turn(speaker = Speaker.ARGUS, text = "", status = TurnStatus.STREAMING)
             var ok = false
             try {
-                val imageFile = image?.let { importImage(it) }
+                val imageFile = image?.let { importImage(it) } ?: screen?.screenshot?.let { saveImage(it) }
+                val screenText = screen?.text?.takeIf { it.isNotBlank() }
                 val prior = store.current.value
-                store.addTurn(Turn(speaker = Speaker.USER, text = text.trim(), imagePath = imageFile?.absolutePath))
+                store.addTurn(Turn(speaker = Speaker.USER, text = text.trim(), imagePath = imageFile?.absolutePath, screenText = screenText))
                 store.addTurn(reply)
                 hooks?.onReplyCreated?.invoke(reply.id)
                 val model = (engine.state.value as? EngineState.Ready)?.model ?: error("The model isn't ready yet")
                 val parts = buildList {
                     imageFile?.let { add(Part.ImageFile(it)) }
-                    if (text.isNotBlank()) add(Part.Text(text.trim()))
+                    val question = text.trim()
+                    when {
+                        screenText != null -> add(Part.Text("Text on the user's screen:\n$screenText\n\nQuestion: $question"))
+                        question.isNotEmpty() -> add(Part.Text(question))
+                    }
                 }
                 val result = engine.run { e ->
                     val c = chatFor(e, prior)
@@ -202,7 +210,8 @@ class Assistant(
         var chars = 0
         for (t in usable.asReversed()) {
             val text = buildString {
-                if (t.imagePath != null) append("[The user shared an image here.] ")
+                if (t.screenText != null) append("[The user asked about their screen.] ")
+                else if (t.imagePath != null) append("[The user shared an image here.] ")
                 val spoken = t.spokenChars
                 if (t.status == TurnStatus.INTERRUPTED && spoken != null) append(t.text.take(spoken)).append(" [interrupted]")
                 else append(t.text)
@@ -230,6 +239,17 @@ class Assistant(
         }
         FileOutputStream(out).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }
         bitmap.recycle()
+        out
+    }
+
+    /** Saves a screenshot the same way: JPEG, long edge at most 1024 px. */
+    private suspend fun saveImage(src: Bitmap): File = withContext(Dispatchers.IO) {
+        val dir = File(context.filesDir, "images").apply { mkdirs() }
+        val out = File(dir, "${UUID.randomUUID()}.jpg")
+        val scale = minOf(1f, MAX_IMAGE_EDGE.toFloat() / maxOf(src.width, src.height))
+        val scaled = if (scale < 1f) Bitmap.createScaledBitmap(src, (src.width * scale).toInt(), (src.height * scale).toInt(), true) else src
+        FileOutputStream(out).use { scaled.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        if (scaled !== src) scaled.recycle()
         out
     }
 

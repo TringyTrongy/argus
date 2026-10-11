@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.argus.app.ui.theme.ArgusTheme
 import kotlin.math.PI
@@ -54,18 +55,19 @@ private val HOLES: List<Hole> = buildList {
  * while speaking; until the voice loop exists (Milestone 3) a gentle stand-in envelope is used.
  */
 @Composable
-fun Grille(state: FieldState, modifier: Modifier = Modifier, level: (() -> Float)? = null, label: String) {
+fun Grille(state: FieldState, modifier: Modifier = Modifier, level: (() -> Float)? = null, label: String, pitch: Dp = PITCH) {
     val colors = ArgusTheme.colors
     val time = rememberFieldClock(state)
-    Canvas(modifier.size(PITCH * (RINGS * 2) + 16.dp).semantics { contentDescription = label }) {
-        val pitch = PITCH.toPx()
-        val base = HOLE.toPx()
-        val grow = GROW.toPx()
+    val k = pitch / PITCH
+    Canvas(modifier.size(pitch * (RINGS * 2) + 16.dp * k).semantics { contentDescription = label }) {
+        val pitchPx = pitch.toPx()
+        val base = HOLE.toPx() * k
+        val grow = GROW.toPx() * k
         val t = time()
         for (h in HOLES) {
             val v = intensity(state, h.ring, h.angle, t, level).coerceIn(0f, 1f)
             val color = if (v > 0.04f) lerp(colors.hole, colors.holeLit, 0.35f + 0.65f * v) else colors.hole
-            drawCircle(color, radius = base + v * grow, center = center + Offset(h.x * pitch, h.y * pitch))
+            drawCircle(color, radius = base + v * grow, center = center + Offset(h.x * pitchPx, h.y * pitchPx))
         }
     }
 }

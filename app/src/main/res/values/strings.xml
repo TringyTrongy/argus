@@ -58,6 +58,18 @@
     <string name="details_heard">Heard you</string>
     <string name="details_spoken">First word spoken</string>
     <string name="details_after_you">%1$s s after you stopped</string>
+
+    <!-- Assist overlay (power-button long press) -->
+    <string name="overlay_hint">Ask about what’s on your screen</string>
+    <string name="overlay_sees_screen">sees your screen</string>
+    <string name="overlay_open_for_mic">Open Argus once to allow the microphone</string>
+    <string name="cd_open_app">Open in Argus</string>
+    <string name="assist_label">Argus</string>
+    <string name="settings_assistant">Assistant</string>
+    <string name="settings_assistant_on">Argus is your default assistant</string>
+    <string name="settings_assistant_on_sub">Hold the power button to ask about your screen</string>
+    <string name="settings_assistant_off">Make Argus your default assistant</string>
+    <string name="settings_assistant_off_sub">Opens Android’s default apps; choose Argus as the digital assistant and allow screen text and screenshots</string>
     <string name="cleared">Conversation cleared</string>
     <string name="deleted">Conversation deleted</string>
     <string name="undo">Undo</string>

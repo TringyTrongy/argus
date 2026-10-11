@@ -40,6 +40,8 @@ data class Turn(
     val status: TurnStatus = TurnStatus.DONE,
     val details: TurnDetails? = null,
     val error: String? = null,
+    /** On-screen text captured with the question (assist overlay); the screenshot is [imagePath]. */
+    val screenText: String? = null,
     /** For [TurnStatus.INTERRUPTED]: how much of [text] was spoken before the user cut in. */
     val spokenChars: Int? = null,
 )
