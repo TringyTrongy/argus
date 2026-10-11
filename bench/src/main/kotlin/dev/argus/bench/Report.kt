@@ -78,11 +78,23 @@ class Report(private val context: Context, private val dir: File, val runId: Str
 
 object Metrics {
 
-    /** Word error rate after lower-casing and stripping punctuation. */
+    private val NUMBER_WORDS = mapOf(
+        "zero" to "0", "one" to "1", "two" to "2", "three" to "3", "four" to "4", "five" to "5", "six" to "6",
+        "seven" to "7", "eight" to "8", "nine" to "9", "ten" to "10", "eleven" to "11", "twelve" to "12",
+        "fifteen" to "15", "twenty" to "20", "thirty" to "30", "forty" to "40", "fifty" to "50", "hundred" to "100",
+    )
+
+    /** Lower-case, drop punctuation and apostrophes, spell numbers as digits: "I'm forty" -> [im, 40]. */
+    fun normalisedWords(s: String): List<String> =
+        s.lowercase().replace("’", "").replace("'", "")
+            .replace(Regex("[^a-z0-9 ]"), " ")
+            .split(Regex("\\s+")).filter { it.isNotBlank() }
+            .map { NUMBER_WORDS[it] ?: it }
+
+    /** Word error rate over [normalisedWords]. */
     fun wer(reference: String, hypothesis: String): Double {
-        fun words(s: String) = s.lowercase().replace(Regex("[^a-z0-9' ]"), " ").split(Regex("\\s+")).filter { it.isNotBlank() }
-        val r = words(reference)
-        val h = words(hypothesis)
+        val r = normalisedWords(reference)
+        val h = normalisedWords(hypothesis)
         if (r.isEmpty()) return if (h.isEmpty()) 0.0 else 1.0
         val d = Array(r.size + 1) { IntArray(h.size + 1) }
         for (i in 0..r.size) d[i][0] = i
@@ -102,9 +114,10 @@ object Metrics {
 
     fun replacementChars(text: String) = text.count { it == '�' }
 
-    fun containsAny(text: String, needles: List<String>) = needles.any { text.lowercase().contains(it.lowercase()) }
-
-    fun words(text: String) = text.trim().split(Regex("\\s+")).count { it.isNotBlank() }
+    /** True when a needle occurs as a whole word or number: "no" doesn't match "know", "4" doesn't match "14" or "4.5". */
+    fun containsAny(text: String, needles: List<String>) = needles.any { n ->
+        Regex("""(?<![\p{L}\p{N}])""" + Regex.escape(n) + """(?![\p{L}\p{N}]|[.:]\d)""", RegexOption.IGNORE_CASE).containsMatchIn(text)
+    }
 
     data class Thermal(val headroom10s: Float, val status: Int, val batteryTempC: Float, val batteryPct: Int)
 

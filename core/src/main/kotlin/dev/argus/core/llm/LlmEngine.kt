@@ -56,8 +56,12 @@ data class ToolCall(val name: String, val arguments: Map<String, Any?>)
 /** Engine-reported timings for the last turn, plus wall-clock timings measured around it. */
 data class TurnStats(
     val wallTtftMs: Double,
+    /** When [Chunker.firstWords] first had 4 complete words. */
+    val wallFirstChunkMs: Double?,
+    /** When [Chunker.firstSentence] first had a complete sentence. */
     val wallFirstSentenceMs: Double?,
     val wallTotalMs: Double,
+    /** LiteRT-LM's derived TTFT (prefill + one decode step). Excludes image preprocessing and the vision encoder; first turn only. */
     val engineTtftSec: Double?,
     val prefillTokens: Int?,
     val decodeTokens: Int?,

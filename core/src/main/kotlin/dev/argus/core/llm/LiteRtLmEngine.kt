@@ -81,6 +81,8 @@ class LiteRtLmEngine(override val spec: EngineSpec) : LlmEngine {
 
     private class Chat(private val conversation: Conversation) : LlmChat {
 
+        private var turns = 0
+
         override fun send(parts: List<Part>, onText: (String) -> Unit): TurnResult {
             val contents = Contents.of(parts.map {
                 when (it) {
@@ -104,6 +106,7 @@ class LiteRtLmEngine(override val spec: EngineSpec) : LlmEngine {
             var error: Throwable? = null
             val t0 = System.nanoTime()
             var firstTokenNs = 0L
+            var firstChunkNs = 0L
             var firstSentenceNs = 0L
             start(object : MessageCallback {
                 override fun onMessage(message: Message) {
@@ -112,7 +115,8 @@ class LiteRtLmEngine(override val spec: EngineSpec) : LlmEngine {
                     val delta = message.toString()
                     if (delta.isNotEmpty()) {
                         text.append(delta)
-                        if (firstSentenceNs == 0L && SENTENCE_END.containsMatchIn(text)) firstSentenceNs = System.nanoTime()
+                        if (firstChunkNs == 0L && Chunker.firstWords(text.toString()) != null) firstChunkNs = System.nanoTime()
+                        if (firstSentenceNs == 0L && Chunker.firstSentence(text.toString()) != null) firstSentenceNs = System.nanoTime()
                         onText(delta)
                     }
                 }
@@ -129,15 +133,18 @@ class LiteRtLmEngine(override val spec: EngineSpec) : LlmEngine {
             error?.let { throw it }
             val end = System.nanoTime()
             val info = runCatching { conversation.getBenchmarkInfo() }.getOrNull()
+            val firstTurn = turns++ == 0
             fun ms(ns: Long) = if (ns == 0L) null else (ns - t0) / 1e6
             return TurnResult(
                 text = text.toString(),
                 toolCalls = calls,
                 stats = TurnStats(
                     wallTtftMs = ms(firstTokenNs) ?: (end - t0) / 1e6,
+                    wallFirstChunkMs = ms(firstChunkNs),
                     wallFirstSentenceMs = ms(firstSentenceNs),
                     wallTotalMs = (end - t0) / 1e6,
-                    engineTtftSec = info?.timeToFirstTokenInSecond,
+                    // BenchmarkInfo's TTFT always describes the conversation's first turn.
+                    engineTtftSec = if (firstTurn) info?.timeToFirstTokenInSecond else null,
                     prefillTokens = info?.lastPrefillTokenCount,
                     decodeTokens = info?.lastDecodeTokenCount,
                     prefillTokPerSec = info?.lastPrefillTokensPerSecond,
@@ -152,7 +159,6 @@ class LiteRtLmEngine(override val spec: EngineSpec) : LlmEngine {
     }
 
     private companion object {
-        val SENTENCE_END = Regex("""[.!?](\s|$)|\n""")
         val gson = Gson()
 
         fun ToolSpec.toOpenApi(): OpenApiTool {

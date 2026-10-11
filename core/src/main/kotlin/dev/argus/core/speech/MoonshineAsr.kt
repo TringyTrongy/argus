@@ -27,7 +27,7 @@ class MoonshineAsr(val size: Size, private val modelDir: File) : AutoCloseable {
         val downloader = AssetDownloader()
         if (!downloader.isModelPresent(modelDir, spec)) {
             downloader.ensureModelPresent(modelDir, spec) { path, index, total, done, bytes ->
-                onProgress("$path ${index + 1}/$total ${done / 1_000_000}/${bytes / 1_000_000} MB")
+                onProgress("$path $index/$total ${done / 1_000_000}/${bytes / 1_000_000} MB")
             }
         }
     }
@@ -41,8 +41,13 @@ class MoonshineAsr(val size: Size, private val modelDir: File) : AutoCloseable {
 
     data class Result(
         val text: String,
-        /** From the last audio sample handed over to the final transcript. */
+        /**
+         * From the moment the last fed sample would have arrived from a live mic to the final
+         * transcript. Includes any feeding lag and the stopStream flush.
+         */
         val finalLatencyMs: Double,
+        /** stopStream alone: the flush of the open line. */
+        val stopMs: Double,
         /** Moonshine's own per-line latency for the last line, when reported. */
         val engineLatencyMs: Int?,
         val audioSeconds: Double,
@@ -51,10 +56,15 @@ class MoonshineAsr(val size: Size, private val modelDir: File) : AutoCloseable {
 
     /**
      * Feeds [pcm] in [chunkMs] chunks. With [realtime], chunks are paced like a live microphone,
-     * so the measured finalisation latency matches what a user would wait for.
+     * so the measured finalisation latency matches what a user would wait for. [feedSeconds] stops
+     * feeding there, the way a voice loop stops once its VAD calls end of speech plus hangover.
      */
-    fun transcribe(pcm: Pcm, chunkMs: Int = 80, realtime: Boolean = true): Result {
-        val audio = pcm.resampled(16000)
+    fun transcribe(pcm: Pcm, chunkMs: Int = 80, realtime: Boolean = true, feedSeconds: Double? = null): Result {
+        val full = pcm.resampled(16000)
+        val audio = feedSeconds?.let { s ->
+            val n = (s * full.sampleRate).toInt().coerceIn(1, full.samples.size)
+            Pcm(full.samples.copyOf(n), full.sampleRate)
+        } ?: full
         val lines = sortedMapOf<Long, String>()
         val stream = transcriber.createStream()
         var lastLatency: Int? = null
@@ -87,12 +97,14 @@ class MoonshineAsr(val size: Size, private val modelDir: File) : AutoCloseable {
                     if (wait > 0) TimeUnit.NANOSECONDS.sleep(wait)
                 }
             }
-            val lastAudio = System.nanoTime()
+            val scheduledEnd = t0 + (audio.seconds * 1e9).toLong()
+            val stopStart = System.nanoTime()
             // stopStream flushes the open line and emits LineCompleted for it.
             transcriber.stopStream(stream)
             val finished = System.nanoTime()
             val text = synchronized(lines) { lines.values.joinToString(" ") { it.trim() }.trim() }
-            return Result(text, (finished - lastAudio) / 1e6, lastLatency, audio.seconds, (finished - t0) / 1e9)
+            val anchor = if (realtime) scheduledEnd else stopStart
+            return Result(text, (finished - anchor) / 1e6, (finished - stopStart) / 1e6, lastLatency, audio.seconds, (finished - t0) / 1e9)
         } finally {
             transcriber.removeListener(listener)
             transcriber.freeStream(stream)

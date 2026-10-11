@@ -2,9 +2,11 @@ package dev.argus.bench
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.KeyguardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
@@ -48,12 +50,14 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 /**
  * Milestone 1 benchmark harness. Start from adb:
  *   adb shell am start -n dev.argus.bench/.BenchActivity --es suite all --es model e2b
  * suite: comma list of cold,llm,screen,voice,tools,tamil,soak or "all"; model: e2b | e4b.
+ * The activity handles config changes itself, so a theme or font change can't relaunch it mid-run.
  */
 class BenchActivity : ComponentActivity() {
 
@@ -62,17 +66,19 @@ class BenchActivity : ComponentActivity() {
     private val status = mutableStateOf("Idle")
     private val capturing = mutableStateOf<String?>(null)
     private val recordingPrompt = mutableStateOf<String?>(null)
-    @Volatile private var busy = false
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Screen captures need a visible window, even when adb starts a run on a locked phone.
+        setShowWhenLocked(true)
+        setTurnScreenOn(true)
+        getSystemService(KeyguardManager::class.java).requestDismissKeyguard(this, null)
         setContent {
             val screen = capturing.value
             if (screen != null) SyntheticScreen(screen) else MaterialTheme(colorScheme = darkColorScheme()) { BenchUi() }
         }
-        handle(intent)
+        if (savedInstanceState == null) handle(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -85,18 +91,18 @@ class BenchActivity : ComponentActivity() {
         val args = buildMap {
             put("suite", suite)
             put("model", intent.getStringExtra("model") ?: "e2b")
-            intent.getStringExtra("soakMinutes")?.let { put("soakMinutes", it) }
-            intent.getStringExtra("hangoverMs")?.let { put("hangoverMs", it) }
+            for (key in listOf("mtp", "soakMinutes", "hangoverMs", "cooldownMaxSec")) {
+                intent.getStringExtra(key)?.let { put(key, it) }
+            }
         }
         start(args)
     }
 
     private fun start(args: Map<String, String>) {
-        if (busy) {
+        if (!busy.compareAndSet(false, true)) {
             post("Busy; ignoring $args")
             return
         }
-        busy = true
         thread(name = "bench") {
             try {
                 BenchRunner(this, uiBridge, args).run()
@@ -104,7 +110,7 @@ class BenchActivity : ComponentActivity() {
                 Log.e(TAG, "Run failed", t)
                 post("FAILED: $t")
             } finally {
-                busy = false
+                busy.set(false)
             }
         }
     }
@@ -121,31 +127,62 @@ class BenchActivity : ComponentActivity() {
         }
 
         override fun captureScreen(id: String, out: File): File {
-            val done = CountDownLatch(1)
-            var error: Throwable? = null
             main.post { capturing.value = id }
-            // Let Compose lay out and draw the screen before copying the window.
-            Thread.sleep(1200)
-            main.post {
-                val view = window.decorView
-                val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-                PixelCopy.request(window, bitmap, { result ->
-                    try {
-                        check(result == PixelCopy.SUCCESS) { "PixelCopy failed: $result" }
+            try {
+                repeat(3) { attempt ->
+                    // Let Compose lay out and draw the screen before copying the window.
+                    Thread.sleep(1200L + attempt * 1000L)
+                    val bitmap = copyWindow()
+                    // The synthetic screens are white; a dark frame means the bench UI was still showing.
+                    if (meanLuma(bitmap) > 0.6) {
                         out.parentFile?.mkdirs()
                         FileOutputStream(out).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                    } catch (t: Throwable) {
-                        error = t
-                    } finally {
-                        capturing.value = null
-                        done.countDown()
+                        return out
                     }
-                }, main)
+                    Log.w(TAG, "Capture of $id looked dark on attempt ${attempt + 1}; retrying")
+                }
+                error("Screen $id never rendered; is the phone awake and unlocked?")
+            } finally {
+                main.post { capturing.value = null }
             }
-            check(done.await(20, TimeUnit.SECONDS)) { "Screen capture timed out" }
-            error?.let { throw it }
-            return out
         }
+    }
+
+    /** PixelCopy of the whole window, from a background thread. */
+    private fun copyWindow(): Bitmap {
+        val done = CountDownLatch(1)
+        var result: Bitmap? = null
+        var error: Throwable? = null
+        main.post {
+            try {
+                val view = window.decorView
+                check(view.isAttachedToWindow && view.width > 0 && view.height > 0) { "Window is not visible" }
+                val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+                PixelCopy.request(window, bitmap, { rc ->
+                    if (rc == PixelCopy.SUCCESS) result = bitmap else error = IllegalStateException("PixelCopy failed: $rc")
+                    done.countDown()
+                }, main)
+            } catch (t: Throwable) {
+                error = t
+                done.countDown()
+            }
+        }
+        check(done.await(20, TimeUnit.SECONDS)) { "Screen capture timed out" }
+        error?.let { throw it }
+        return checkNotNull(result)
+    }
+
+    private fun meanLuma(b: Bitmap): Double {
+        var sum = 0.0
+        var n = 0
+        for (y in 0 until b.height step maxOf(1, b.height / 64)) {
+            for (x in 0 until b.width step maxOf(1, b.width / 32)) {
+                val c = b.getPixel(x, y)
+                sum += (0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)) / 255
+                n++
+            }
+        }
+        return if (n == 0) 0.0 else sum / n
     }
 
     // ---- Recording your own clips for T2 ------------------------------------------------------
@@ -155,8 +192,7 @@ class BenchActivity : ComponentActivity() {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
             return
         }
-        if (busy) return
-        busy = true
+        if (!busy.compareAndSet(false, true)) return
         thread(name = "record") {
             try {
                 val dir = File(getExternalFilesDir(null), "clips").apply { mkdirs() }
@@ -172,9 +208,12 @@ class BenchActivity : ComponentActivity() {
                     post("Saved clip ${i + 1}")
                 }
                 post("Recorded ${Fixtures.voicePrompts.size} clips in ${dir.absolutePath}")
+            } catch (t: Throwable) {
+                Log.e(TAG, "Recording failed", t)
+                post("Recording failed: $t")
             } finally {
                 main.post { recordingPrompt.value = null }
-                busy = false
+                busy.set(false)
             }
         }
     }
@@ -186,16 +225,25 @@ class BenchActivity : ComponentActivity() {
         val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf * 4)
         val total = rate * seconds
         val shorts = ShortArray(total)
-        rec.startRecording()
         var n = 0
-        while (n < total) {
-            val got = rec.read(shorts, n, minOf(minBuf, total - n))
-            if (got <= 0) break
-            n += got
+        try {
+            check(rec.state == AudioRecord.STATE_INITIALIZED) { "Microphone unavailable" }
+            rec.startRecording()
+            while (n < total) {
+                val got = rec.read(shorts, n, minOf(minBuf, total - n))
+                if (got <= 0) break
+                n += got
+            }
+            rec.stop()
+        } finally {
+            rec.release()
         }
-        rec.stop()
-        rec.release()
         return Pcm(FloatArray(n) { shorts[it] / 32768f }, rate)
+    }
+
+    private companion object {
+        /** Process-wide, so a recreated activity can't start a second run. */
+        val busy = AtomicBoolean(false)
     }
 
     // ---- UI -----------------------------------------------------------------------------------

@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Package visibility (targetSdk 30+): without this, TextToSpeech cannot find or bind an engine. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
     <application>
         <!-- LiteRT-LM GPU backend (OpenCL on Adreno). Optional so the app still installs without them. -->
         <uses-native-library android:name="libvndksupport.so" android:required="false" />

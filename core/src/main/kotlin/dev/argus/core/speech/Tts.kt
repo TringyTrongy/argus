@@ -23,6 +23,8 @@ data class TtsStats(
     val firstAudioMs: Double,
     val totalMs: Double,
     val audioSeconds: Double,
+    /** False when the engine never reported audio before finishing, so [firstAudioMs] is just the total. */
+    val firstAudioObserved: Boolean = true,
 ) {
     val rtf: Double get() = if (audioSeconds > 0) totalMs / 1000 / audioSeconds else Double.NaN
 }
@@ -35,8 +37,17 @@ interface SpeechSynth : AutoCloseable {
     fun synthesize(text: String, onAudio: (FloatArray, Int) -> Unit = { _, _ -> }): TtsStats
 }
 
-/** sherpa-onnx offline TTS: Kokoro, Pocket TTS or Supertonic, from a model directory. */
-class SherpaTts(val kind: Kind, private val dir: File, private val speakerId: Int = 0, private val threads: Int = 4) : SpeechSynth {
+/**
+ * sherpa-onnx offline TTS: Kokoro, Pocket TTS or Supertonic, from a model directory.
+ * [pocketSteps] is Pocket's flow-matching steps per frame (sherpa's own example uses 2).
+ */
+class SherpaTts(
+    val kind: Kind,
+    private val dir: File,
+    private val speakerId: Int = 0,
+    private val threads: Int = 4,
+    val pocketSteps: Int = 2,
+) : SpeechSynth {
 
     enum class Kind { KOKORO, POCKET, SUPERTONIC }
 
@@ -84,9 +95,10 @@ class SherpaTts(val kind: Kind, private val dir: File, private val speakerId: In
                 numThreads = threads,
             )
         }
-        tts = OfflineTts(null, OfflineTtsConfig(model = model))
-        // Pocket TTS clones a voice from a reference clip shipped with the model.
+        // Pocket TTS clones a voice from a reference clip shipped with the model. Read it first so a
+        // missing file can't leave a native OfflineTts behind.
         if (kind == Kind.POCKET) reference = Wav.read(File(dir, "test_wavs/bria.wav"))
+        tts = OfflineTts(null, OfflineTtsConfig(model = model))
         return (System.nanoTime() - t0) / 1e9
     }
 
@@ -106,7 +118,7 @@ class SherpaTts(val kind: Kind, private val dir: File, private val speakerId: In
         val audio = if (ref != null) {
             engine.generateWithConfigAndCallback(
                 text,
-                GenerationConfig(referenceAudio = ref.samples, referenceSampleRate = ref.sampleRate),
+                GenerationConfig(referenceAudio = ref.samples, referenceSampleRate = ref.sampleRate, numSteps = pocketSteps),
                 callback,
             )
         } else {
@@ -118,6 +130,7 @@ class SherpaTts(val kind: Kind, private val dir: File, private val speakerId: In
             firstAudioMs = ((if (first == 0L) end else first) - t0) / 1e6,
             totalMs = (end - t0) / 1e6,
             audioSeconds = samples.toDouble() / rate,
+            firstAudioObserved = first != 0L,
         )
     }
 
@@ -179,14 +192,21 @@ class SystemTts(private val context: Context, private val locale: Locale = Local
             override fun onError(utteranceId: String?, errorCode: Int) = done.countDown()
         })
         val t0 = System.nanoTime()
-        engine.synthesizeToFile(text, Bundle(), out, id)
-        done.await(60, TimeUnit.SECONDS)
+        val rc = engine.synthesizeToFile(text, Bundle(), out, id)
+        if (rc != TextToSpeech.SUCCESS) {
+            out.delete()
+            error("synthesizeToFile returned $rc")
+        }
+        if (!done.await(60, TimeUnit.SECONDS)) {
+            out.delete()
+            error("System TTS timed out")
+        }
         val end = System.nanoTime()
         val pcm = runCatching { Wav.read(out) }.getOrNull()
         out.delete()
         pcm?.let { onAudio(it.samples, it.sampleRate) }
         val seconds = pcm?.seconds ?: (bytes / 2.0 / rate)
-        return TtsStats(((if (first == 0L) end else first) - t0) / 1e6, (end - t0) / 1e6, seconds)
+        return TtsStats(((if (first == 0L) end else first) - t0) / 1e6, (end - t0) / 1e6, seconds, first != 0L)
     }
 
     override fun close() {

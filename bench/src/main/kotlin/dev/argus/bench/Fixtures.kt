@@ -30,7 +30,7 @@ object Fixtures {
             """.trimIndent(),
             questions = listOf(
                 Question("Which Wi-Fi network am I connected to?", listOf("harbor")),
-                Question("Is airplane mode on?", listOf("off", "not on", "no")),
+                Question("Is airplane mode on?", listOf("off", "not on", "isn't on", "not enabled", "disabled")),
                 Question("How much mobile data have I used this month?", listOf("3.4")),
             ),
         ),
@@ -45,7 +45,7 @@ object Fixtures {
             """.trimIndent(),
             questions = listOf(
                 Question("What time is dinner?", listOf("7:30", "7.30", "seven thirty")),
-                Question("What should I bring?", listOf("ticket")),
+                Question("What should I bring?", listOf("ticket", "tickets")),
                 Question("How many people is the table for?", listOf("4", "four")),
             ),
         ),
@@ -147,7 +147,8 @@ object Fixtures {
 
     /** About 1,000 tokens of neutral text for prefill measurements. */
     val longPrompt: String = buildString {
-        append("Read the following notes and then summarise them in two sentences.\n\n")
+        // Asks for a long answer so the 256-token decode cap is actually reached.
+        append("Read the following notes, then write a detailed summary of about 400 words covering every point.\n\n")
         val para = "The community garden committee met on Saturday to plan the spring season. Volunteers agreed to rebuild the raised beds on the north side, repair the drip irrigation lines, and start a seed library in the old tool shed. The treasurer reported that the bake sale raised enough to buy new hoses and a compost tumbler. Several members asked for a rota so that watering duties are shared fairly during the summer holidays. "
         repeat(10) { append(para) }
     }

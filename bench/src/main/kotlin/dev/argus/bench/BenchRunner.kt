@@ -1,6 +1,7 @@
 package dev.argus.bench
 
 import android.content.Context
+import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import dev.argus.bench.Metrics.r
@@ -8,10 +9,12 @@ import dev.argus.core.audio.Pcm
 import dev.argus.core.audio.Wav
 import dev.argus.core.llm.Activation
 import dev.argus.core.llm.ChatSpec
+import dev.argus.core.llm.Chunker
 import dev.argus.core.llm.EngineSpec
 import dev.argus.core.llm.LiteRtLmEngine
 import dev.argus.core.llm.LlmEngine
 import dev.argus.core.llm.Part
+import dev.argus.core.llm.TurnStats
 import dev.argus.core.speech.MoonshineAsr
 import dev.argus.core.speech.SherpaTts
 import dev.argus.core.speech.SileroVad
@@ -29,9 +32,13 @@ import java.util.Locale
  *   models/gemma-4-E2B-it.litertlm, models/gemma-4-E4B-it.litertlm   (adb push)
  *   speech/kokoro-int8-multi-lang-v1_0/ ... silero_vad.onnx           (adb push)
  *   moonshine/<size>/                                                  (downloaded on first run)
- *   clips/ WAV + TXT pairs                                             (recorded in the app, or synthesised)
- *   screens/ PNGs                                                      (captured from SyntheticScreen)
+ *   clips/user-N.wav + user-N.txt                                      (recorded in the app)
+ *   clips-synth/                                                       (Android TTS fallback, rewritten each run)
+ *   screens/<id>.png, or screens/real-<id>.png to use a real screenshot instead
  *   results/<runId>.json
+ *
+ * Args (intent extras): suite, model, mtp (off|on|default, for every suite except llm), soakMinutes,
+ * hangoverMs, cooldownMaxSec.
  */
 class BenchRunner(
     private val context: Context,
@@ -46,6 +53,11 @@ class BenchRunner(
 
     private val root = checkNotNull(context.getExternalFilesDir(null))
     private val modelKey = args["model"] ?: "e2b"
+    private val mtp: Boolean? = when (args["mtp"] ?: "off") {
+        "on" -> true
+        "default" -> null
+        else -> false
+    }
     private val report = Report(context, File(root, "results"), Report.newRunId(modelKey), args)
     private val today = SimpleDateFormat("EEEE d MMMM yyyy", Locale.US).format(Date())
 
@@ -60,10 +72,12 @@ class BenchRunner(
     }
 
     fun run() {
-        val suites = (args["suite"] ?: "all").split(",").map { it.trim() }.toSet()
-        fun on(name: String) = "all" in suites || name in suites
-        report.note("Run $modelKey suites=$suites on ${Report.deviceInfo(context)}")
-        log("Run ${report.runId}: $suites")
+        val requested = (args["suite"] ?: "all").split(Regex("[,\\s]+")).filter { it.isNotBlank() }.toSet()
+        val unknown = requested - SUITES - "all"
+        if (unknown.isNotEmpty()) report.note("ERROR unknown suites $unknown; valid: all, ${SUITES.joinToString()}")
+        fun on(name: String) = "all" in requested || name in requested
+        report.note("Run $modelKey suites=$requested mtp=${mtp ?: "default"} on ${Report.deviceInfo(context)}")
+        log("Run ${report.runId}: $requested")
         try {
             if (on("cold")) safely("cold") { coldStart() }
             if (on("llm")) safely("llm") { llmSpeed() }
@@ -71,30 +85,78 @@ class BenchRunner(
             if (on("voice")) safely("voice") { voiceTurns() }
             if (on("tools")) safely("tools") { toolCalls() }
             if (on("tamil")) safely("tamil") { tamil() }
-            if (on("soak")) safely("soak") { soak((args["soakMinutes"] ?: "20").toDouble()) }
+            if (on("soak")) safely("soak", cooldown = false) { soak((args["soakMinutes"] ?: "20").toDouble()) }
         } finally {
             val file = report.flush()
             log("DONE ${file.absolutePath}")
         }
     }
 
-    private fun safely(suite: String, block: () -> Unit) {
+    private fun safely(suite: String, cooldown: Boolean = true, block: () -> Unit) {
+        if (cooldown) coolDown(suite)
         val t0 = SystemClock.elapsedRealtime()
         try {
             log("== $suite")
+            thermalRow(suite, "start")
             block()
         } catch (t: Throwable) {
             Log.e(TAG, "Suite $suite failed", t)
-            report.add(suite, mapOf("error" to (t::class.simpleName + ": " + t.message)))
+            report.add(suite, mapOf("error" to t.describe()))
         } finally {
+            thermalRow(suite, "end")
             log("== $suite finished in ${(SystemClock.elapsedRealtime() - t0) / 1000}s")
         }
     }
 
+    /** Runs [block] for one case; a failure becomes an error row instead of ending the suite. */
+    private inline fun case(suite: String, info: Map<String, Any?>, block: () -> Unit) {
+        try {
+            block()
+        } catch (t: Throwable) {
+            Log.e(TAG, "$suite case $info failed", t)
+            report.add(suite, info + ("error" to t.describe()))
+        }
+    }
+
+    private fun Throwable.describe() = this::class.simpleName + ": " + message
+
+    // ---- Thermal control ----------------------------------------------------------------------
+
+    private fun thermalRow(suite: String, at: String) {
+        val th = Metrics.thermal(context)
+        report.add(
+            "thermal",
+            mapOf(
+                "forSuite" to suite, "at" to at, "headroom10s" to r(th.headroom10s.toDouble(), 3),
+                "status" to th.status, "batteryTempC" to th.batteryTempC, "batteryPct" to th.batteryPct,
+            ),
+        )
+    }
+
+    /** Waits (up to cooldownMaxSec) until the phone is cool enough that the next suite starts unthrottled. */
+    private fun coolDown(suite: String) {
+        val maxMs = (args["cooldownMaxSec"] ?: "300").toLong() * 1000
+        val t0 = SystemClock.elapsedRealtime()
+        while (true) {
+            val th = Metrics.thermal(context)
+            val cool = (th.headroom10s.isNaN() || th.headroom10s < 0.5f) && th.batteryTempC < 35f
+            val waited = SystemClock.elapsedRealtime() - t0
+            if (cool) return
+            if (waited >= maxMs) {
+                report.note("$suite started warm after ${waited / 1000}s cooldown: headroom ${th.headroom10s} battery ${th.batteryTempC}C")
+                return
+            }
+            log("cooling before $suite: headroom ${"%.2f".format(th.headroom10s)} battery ${th.batteryTempC}C")
+            Thread.sleep(15_000)
+        }
+    }
+
+    // ---- Engines ------------------------------------------------------------------------------
+
     private fun engine(
         key: String = modelKey,
         activation: Activation = Activation.DEFAULT,
-        speculative: Boolean? = null,
+        speculative: Boolean? = mtp,
         cacheDir: File = File(context.cacheDir, "litertlm-$key"),
     ): LlmEngine {
         val file = modelFile(key)
@@ -112,39 +174,69 @@ class BenchRunner(
 
     private inline fun <T> withEngine(e: LlmEngine, block: (LlmEngine, Double) -> T): T = e.use { block(it, it.load()) }
 
+    private fun warmUp(e: LlmEngine) = e.newChat(ChatSpec(maxOutputTokens = 8)).use { it.send(listOf(Part.Text("Hi"))) }
+
     // ---- T6: cold start -----------------------------------------------------------------------
 
+    /**
+     * Engine init with an empty cache, then the first text and image turns (the vision encoder loads
+     * on the first conversation). bench.ps1 force-stops the app first, so with cold as the first
+     * suite, processToReadySec is the time from a fresh process to the first token.
+     */
     private fun coldStart() {
+        // Captured lazily, after the first text turn, so the capture doesn't count toward processToReadySec.
+        val shot by lazy { screenshot(Fixtures.screens.first().id) }
         val cache = File(context.cacheDir, "litertlm-cold-$modelKey")
-        cache.deleteRecursively()
-        val cold = engine(cacheDir = cache).use { it.load() }
-        val warm = engine(cacheDir = cache).use { it.load() }
-        report.add("cold", mapOf("model" to modelKey, "coldInitSec" to r(cold, 2), "cachedInitSec" to r(warm, 2)))
-        log("cold init ${"%.1f".format(cold)} s, cached ${"%.1f".format(warm)} s")
+        for (pass in listOf("empty-cache", "cached")) {
+            if (pass == "empty-cache") cache.deleteRecursively()
+            engine(cacheDir = cache).use { e ->
+                val initSec = e.load()
+                val chatStart = System.nanoTime()
+                val text = e.newChat(ChatSpec(maxOutputTokens = 16)).use { it.send(listOf(Part.Text("Say hello."))) }
+                val textReadySec = (System.nanoTime() - chatStart) / 1e9 - (text.stats.wallTotalMs - text.stats.wallTtftMs) / 1000
+                val processToReadySec = (SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime()) / 1000.0 -
+                    (text.stats.wallTotalMs - text.stats.wallTtftMs) / 1000
+                val image = e.newChat(ChatSpec(systemPrompt = Fixtures.SCREEN_SYSTEM, maxOutputTokens = 16)).use {
+                    it.send(listOf(Part.ImageFile(shot), Part.Text("What is this screen?")))
+                }
+                report.add(
+                    "cold",
+                    mapOf(
+                        "model" to modelKey, "pass" to pass, "initSec" to r(initSec, 2),
+                        "firstTextTtftMs" to r(text.stats.wallTtftMs), "initToFirstTokenSec" to r(initSec + textReadySec, 2),
+                        "processToReadySec" to if (pass == "empty-cache") r(processToReadySec, 2) else null,
+                        "firstImageTtftMs" to r(image.stats.wallTtftMs),
+                    ),
+                )
+                log("cold $pass init ${"%.1f".format(initSec)} s, first text ${r(text.stats.wallTtftMs)} ms, first image ${r(image.stats.wallTtftMs)} ms")
+            }
+        }
     }
 
     // ---- LLM speed: 1k-token prefill + 256 decode, MTP off/on ----------------------------------
 
     private fun llmSpeed() {
-        for (mtp in listOf(false, true)) {
-            withEngine(engine(speculative = mtp)) { e, initSec ->
+        for (mtpOn in listOf(false, true)) {
+            withEngine(engine(speculative = mtpOn)) { e, initSec ->
                 // Warm-up turn (first GPU run compiles kernels).
                 e.newChat(ChatSpec(maxOutputTokens = 16)).use { it.send(listOf(Part.Text("Say hello."))) }
                 repeat(3) { rep ->
-                    e.newChat(ChatSpec(maxOutputTokens = 256)).use { chat ->
-                        val res = chat.send(listOf(Part.Text(Fixtures.longPrompt)))
-                        val s = res.stats
-                        report.add(
-                            "llm",
-                            mapOf(
-                                "model" to modelKey, "mtp" to mtp, "rep" to rep, "initSec" to r(initSec, 2),
-                                "prefillTokens" to s.prefillTokens, "prefillTokPerSec" to r(s.prefillTokPerSec),
-                                "decodeTokens" to s.decodeTokens, "decodeTokPerSec" to r(s.decodeTokPerSec),
-                                "engineTtftSec" to r(s.engineTtftSec, 3), "wallTtftMs" to r(s.wallTtftMs),
-                                "wallTotalMs" to r(s.wallTotalMs),
-                            ),
-                        )
-                        log("llm mtp=$mtp prefill ${r(s.prefillTokPerSec)} tok/s decode ${r(s.decodeTokPerSec)} tok/s ttft ${r(s.engineTtftSec, 3)} s")
+                    case("llm", mapOf("mtp" to mtpOn, "rep" to rep)) {
+                        e.newChat(ChatSpec(maxOutputTokens = 256)).use { chat ->
+                            val s = chat.send(listOf(Part.Text(Fixtures.longPrompt))).stats
+                            report.add(
+                                "llm",
+                                mapOf(
+                                    "model" to modelKey, "mtp" to mtpOn, "rep" to rep, "initSec" to r(initSec, 2),
+                                    "prefillTokens" to s.prefillTokens, "prefillTokPerSec" to r(s.prefillTokPerSec),
+                                    "decodeTokens" to s.decodeTokens, "decodeTokPerSec" to r(s.decodeTokPerSec),
+                                    "validDecodeLen" to ((s.decodeTokens ?: 0) >= 200),
+                                    "engineTtftSec" to r(s.engineTtftSec, 3), "wallTtftMs" to r(s.wallTtftMs),
+                                    "wallTotalMs" to r(s.wallTotalMs),
+                                ),
+                            )
+                            log("llm mtp=$mtpOn prefill ${r(s.prefillTokPerSec)} tok/s decode ${r(s.decodeTokPerSec)} tok/s (${s.decodeTokens} tok) ttft ${r(s.wallTtftMs)} ms")
+                        }
                     }
                 }
             }
@@ -153,27 +245,41 @@ class BenchRunner(
 
     // ---- T1: screenshot questions -------------------------------------------------------------
 
+    /** A real screenshot at screens/real-<id>.png wins over the rendered synthetic screen. */
+    private fun screenshot(id: String): File {
+        val real = File(root, "screens/real-$id.png")
+        if (real.exists()) return real
+        return ui.captureScreen(id, File(root, "screens/$id.png"))
+    }
+
     private fun screenQuestions() {
-        val shots = Fixtures.screens.associate { it.id to ui.captureScreen(it.id, File(root, "screens/${it.id}.png")) }
+        val shots = Fixtures.screens.associate { it.id to screenshot(it.id) }
+        report.note("screen: sources ${shots.mapValues { it.value.name }}")
         withEngine(engine()) { e, _ ->
-            e.newChat(ChatSpec(maxOutputTokens = 8)).use { it.send(listOf(Part.Text("Hi"))) } // warm-up
-            for (screen in Fixtures.screens) {
-                for (q in screen.questions) {
-                    // Baseline: the question alone, to isolate what the screen costs.
-                    val base = ask(e, listOf(Part.Text("Question: ${q.text}")))
-                    report.add("screen", row(screen.id, q, "question-only", null, base.first, base.second))
-                    val textParts = listOf(Part.Text("On-screen text:\n${screen.screenText}\n\nQuestion: ${q.text}"))
-                    val t = ask(e, textParts)
-                    report.add("screen", row(screen.id, q, "text", null, t.first, t.second, base.second))
-                    for (budget in listOf(280, 560, 1120)) {
-                        setVisualBudget(budget)
-                        val img = ask(e, listOf(Part.ImageFile(shots.getValue(screen.id)), Part.Text("Question: ${q.text}")))
-                        report.add("screen", row(screen.id, q, "image", budget, img.first, img.second, base.second))
-                        val both = ask(e, listOf(Part.ImageFile(shots.getValue(screen.id))) + textParts)
-                        report.add("screen", row(screen.id, q, "image+text", budget, both.first, both.second, base.second))
+            warmUp(e)
+            try {
+                for (screen in Fixtures.screens) {
+                    for (q in screen.questions) {
+                        case("screen", mapOf("screen" to screen.id, "question" to q.text)) {
+                            setVisualBudget(null)
+                            // Baseline: the question alone, to isolate what the screen costs.
+                            val base = ask(e, listOf(Part.Text("Question: ${q.text}")))
+                            report.add("screen", row(screen.id, q, "question-only", null, base.first, base.second))
+                            val textParts = listOf(Part.Text("On-screen text:\n${screen.screenText}\n\nQuestion: ${q.text}"))
+                            val t = ask(e, textParts)
+                            report.add("screen", row(screen.id, q, "text", null, t.first, t.second, base.second))
+                            for (budget in listOf(280, 560, 1120)) {
+                                setVisualBudget(budget)
+                                val img = ask(e, listOf(Part.ImageFile(shots.getValue(screen.id)), Part.Text("Question: ${q.text}")))
+                                report.add("screen", row(screen.id, q, "image", budget, img.first, img.second, base.second))
+                                val both = ask(e, listOf(Part.ImageFile(shots.getValue(screen.id))) + textParts)
+                                report.add("screen", row(screen.id, q, "image+text", budget, both.first, both.second, base.second))
+                            }
+                        }
                     }
-                    setVisualBudget(null)
                 }
+            } finally {
+                setVisualBudget(null)
             }
         }
     }
@@ -192,149 +298,175 @@ class BenchRunner(
 
     private fun row(
         screen: String, q: Fixtures.Question, variant: String, budget: Int?,
-        answer: String, s: dev.argus.core.llm.TurnStats, baseline: dev.argus.core.llm.TurnStats? = null,
+        answer: String, s: TurnStats, baseline: TurnStats? = null,
     ): Map<String, Any?> = mapOf(
         "model" to modelKey, "screen" to screen, "question" to q.text, "variant" to variant, "visualBudget" to budget,
         "correct" to Metrics.containsAny(answer, q.expectAny), "answer" to answer.trim(),
-        "prefillTokens" to s.prefillTokens, "engineTtftSec" to r(s.engineTtftSec, 3),
-        "extraTtftVsQuestionOnlySec" to r(if (baseline?.engineTtftSec != null && s.engineTtftSec != null) s.engineTtftSec!! - baseline.engineTtftSec!! else null, 3),
-        "wallTtftMs" to r(s.wallTtftMs), "wallTotalMs" to r(s.wallTotalMs), "decodeTokPerSec" to r(s.decodeTokPerSec),
-    ).also { log("screen $screen/$variant${budget?.let { "@$it" } ?: ""} correct=${it["correct"]} ttft=${it["engineTtftSec"]}") }
+        "prefillTokens" to s.prefillTokens, "wallTtftMs" to r(s.wallTtftMs),
+        // Wall time includes image decode and the vision encoder; the engine's TTFT does not.
+        "extraTtftVsQuestionOnlyMs" to r(baseline?.let { s.wallTtftMs - it.wallTtftMs }),
+        "engineTtftSec" to r(s.engineTtftSec, 3), "wallTotalMs" to r(s.wallTotalMs), "decodeTokPerSec" to r(s.decodeTokPerSec),
+    ).also { log("screen $screen/$variant${budget?.let { "@$it" } ?: ""} correct=${it["correct"]} ttft=${it["wallTtftMs"]} ms") }
 
     // ---- T2: voice turns ----------------------------------------------------------------------
 
-    private fun clips(): List<Pair<Pcm, String>> {
+    private class Clip(val pcm: Pcm, val reference: String, val name: String)
+
+    private fun clips(): List<Clip> {
         val dir = File(root, "clips").apply { mkdirs() }
-        val recorded = dir.listFiles { f -> f.name.endsWith(".wav") }.orEmpty().sortedBy { it.name }
+        val recorded = dir.listFiles { f -> f.name.startsWith("user-") && f.name.endsWith(".wav") }.orEmpty().sortedBy { it.name }
         if (recorded.isNotEmpty()) {
             report.note("voice: using ${recorded.size} recorded clips from ${dir.absolutePath}")
             return recorded.map { wav ->
                 val txt = File(dir, wav.nameWithoutExtension + ".txt")
-                Wav.read(wav) to (if (txt.exists()) txt.readText().trim() else "")
+                Clip(Wav.read(wav), if (txt.exists()) txt.readText().trim() else "", wav.name)
             }
         }
         report.note("voice: no recorded clips; synthesising ${Fixtures.voicePrompts.size} clips with Android TTS (WER will be optimistic)")
-        val tts = SystemTts(context).apply { load() }
-        try {
-            return Fixtures.voicePrompts.mapIndexed { i, text ->
-                var pcm: Pcm? = null
-                tts.synthesize(text) { samples, rate -> pcm = Pcm(samples, rate) }
-                val clip = checkNotNull(pcm) { "TTS produced no audio" }
-                // Half a second of trailing silence, like a speaker who has just stopped.
-                val padded = Pcm(clip.samples + FloatArray(clip.sampleRate / 2), clip.sampleRate)
-                Wav.write(File(dir, "synth-$i.wav"), padded)
-                padded to text
+        val synthDir = File(root, "clips-synth").apply { deleteRecursively(); mkdirs() }
+        return try {
+            SystemTts(context).use { tts ->
+                tts.load()
+                Fixtures.voicePrompts.mapIndexed { i, text ->
+                    var pcm: Pcm? = null
+                    tts.synthesize(text) { samples, rate -> pcm = Pcm(samples, rate) }
+                    val clip = checkNotNull(pcm) { "TTS produced no audio" }
+                    // Half a second of trailing silence, like a speaker who has just stopped.
+                    val padded = Pcm(clip.samples + FloatArray(clip.sampleRate / 2), clip.sampleRate)
+                    Wav.write(File(synthDir, "synth-$i.wav"), padded)
+                    Clip(padded, text, "synth-$i")
+                }
             }
-        } finally {
-            tts.close()
+        } catch (t: Throwable) {
+            report.note("ERROR voice: could not synthesise fallback clips (${t.describe()}); record clips in the app")
+            emptyList()
         }
     }
 
     private fun voiceTurns() {
         val clips = clips()
-        val vad = SileroVad(File(root, "speech/silero_vad.onnx"))
+        if (clips.isEmpty()) return
         val hangoverMs = (args["hangoverMs"] ?: "300").toDouble()
+        val speechEnds = runCatching { SileroVad(File(root, "speech/silero_vad.onnx")).use { vad -> clips.map { vad.lastSpeechEnd(it.pcm) } } }
+            .onFailure { report.note("ERROR voice: Silero VAD unavailable (${it.describe()}); ASR fed whole clips") }
+            .getOrElse { clips.map { null } }
 
-        // ASR: Moonshine Small and Medium (streaming), fed in real time.
-        val transcripts = mutableListOf<String>()
+        // ASR: Moonshine Small and Medium (streaming), fed in real time up to end of speech + hangover.
+        val transcripts = mutableMapOf<Int, String>()
+        val asrFinals = mutableMapOf<Int, Double>()
         for (size in listOf(MoonshineAsr.Size.SMALL, MoonshineAsr.Size.MEDIUM)) {
-            val asr = MoonshineAsr(size, File(root, "moonshine/${size.label}"))
-            try {
-                asr.ensureModel { log("moonshine ${size.label}: $it") }
-                val loadSec = asr.load()
-                clips.forEachIndexed { i, (pcm, ref) ->
-                    val res = asr.transcribe(pcm)
-                    val speechEnd = vad.lastSpeechEnd(pcm)
-                    val trailing = speechEnd?.let { pcm.seconds - it }
-                    if (size == MoonshineAsr.Size.SMALL) {
-                        transcripts += res.text
-                        asrFinals[i] = res.finalLatencyMs
+            case("voice-asr", mapOf("asr" to size.label)) {
+                MoonshineAsr(size, File(root, "moonshine/${size.label}")).use { asr ->
+                    asr.ensureModel { log("moonshine ${size.label}: $it") }
+                    val loadSec = asr.load()
+                    asr.transcribe(clips.first().pcm, realtime = false) // warm-up: first run allocates
+                    clips.forEachIndexed { i, clip ->
+                        case("voice-asr", mapOf("asr" to size.label, "clip" to i)) {
+                            val speechEnd = speechEnds[i]
+                            val feed = speechEnd?.let { it + hangoverMs / 1000 }
+                            val res = asr.transcribe(clip.pcm, feedSeconds = feed)
+                            val wer = if (clip.reference.isNotBlank()) Metrics.wer(clip.reference, res.text) else null
+                            if (size == MoonshineAsr.Size.SMALL) {
+                                transcripts[i] = res.text
+                                asrFinals[i] = res.finalLatencyMs
+                            }
+                            report.add(
+                                "voice-asr",
+                                mapOf(
+                                    "asr" to size.label, "clip" to clip.name, "audioSec" to r(clip.pcm.seconds, 2),
+                                    "speechEndSec" to r(speechEnd, 2), "fedSec" to r(res.audioSeconds, 2), "loadSec" to r(loadSec, 2),
+                                    "finalLatencyMs" to r(res.finalLatencyMs), "stopMs" to r(res.stopMs), "engineLatencyMs" to res.engineLatencyMs,
+                                    "endOfSpeechToFinalMs" to r(if (speechEnd != null) hangoverMs + res.finalLatencyMs else null),
+                                    "wer" to r(wer, 3), "transcript" to res.text,
+                                ),
+                            )
+                            log("asr ${size.label} ${clip.name} final ${r(res.finalLatencyMs)} ms wer ${wer?.let { r(it, 3) } ?: "-"}")
+                        }
                     }
-                    report.add(
-                        "voice-asr",
-                        mapOf(
-                            "asr" to size.label, "clip" to i, "audioSec" to r(res.audioSeconds, 2), "loadSec" to r(loadSec, 2),
-                            "finalLatencyMs" to r(res.finalLatencyMs), "engineLatencyMs" to res.engineLatencyMs,
-                            "trailingSilenceSec" to r(trailing, 2), "wer" to r(if (ref.isNotBlank()) Metrics.wer(ref, res.text) else null, 3),
-                            "transcript" to res.text,
-                        ),
-                    )
-                    log("asr ${size.label} clip $i final ${r(res.finalLatencyMs)} ms wer ${if (ref.isNotBlank()) r(Metrics.wer(ref, res.text), 3) else "-"}")
                 }
-            } finally {
-                asr.close()
             }
         }
-        vad.close()
+        if (transcripts.isEmpty()) {
+            report.note("ERROR voice: no transcripts from Moonshine Small; skipping LLM and TTS")
+            return
+        }
 
-        // LLM on each transcript, then every TTS on the first chunk.
+        // LLM on each transcript, then every TTS on the first chunk and first sentence.
         val synths: List<SpeechSynth> = listOf(
             SherpaTts(SherpaTts.Kind.KOKORO, File(root, "speech/kokoro-int8-multi-lang-v1_0"), speakerId = 3),
             SherpaTts(SherpaTts.Kind.SUPERTONIC, File(root, "speech/sherpa-onnx-supertonic-3-tts-int8-2026-05-11")),
             SherpaTts(SherpaTts.Kind.POCKET, File(root, "speech/sherpa-onnx-pocket-tts-int8-2026-01-26")),
             SystemTts(context),
         )
-        val loaded = synths.mapNotNull { s ->
-            runCatching { s to s.load() }.onFailure { report.add("voice-tts", mapOf("tts" to s.name, "error" to it.toString())) }.getOrNull()
-        }
-        loaded.forEach { (s, sec) ->
-            report.add("voice-tts-load", mapOf("tts" to s.name, "loadSec" to r(sec, 2)) + ((s as? SystemTts)?.engineName?.let { mapOf("engine" to it) } ?: emptyMap()))
-            s.synthesize("Warming up.") // first call allocates
-        }
-
-        withEngine(engine()) { e, _ ->
-            e.newChat(ChatSpec(maxOutputTokens = 8)).use { it.send(listOf(Part.Text("Hi"))) }
-            transcripts.forEachIndexed { i, transcript ->
-                e.newChat(ChatSpec(systemPrompt = Fixtures.systemPrompt(today), maxOutputTokens = 96)).use { chat ->
-                    val t0 = System.nanoTime()
-                    var firstChunkMs: Double? = null
-                    val sb = StringBuilder()
-                    val res = chat.send(listOf(Part.Text(transcript))) { delta ->
-                        sb.append(delta)
-                        if (firstChunkMs == null && Metrics.words(sb.toString()) >= 4) firstChunkMs = (System.nanoTime() - t0) / 1e6
+        try {
+            val loaded = synths.filter { s ->
+                runCatching {
+                    val sec = s.load()
+                    s.synthesize("Warming up.") // first call allocates
+                    val extra = buildMap {
+                        (s as? SystemTts)?.engineName?.let { put("engine", it) }
+                        (s as? SherpaTts)?.takeIf { it.kind == SherpaTts.Kind.POCKET }?.let { put("pocketSteps", it.pocketSteps) }
                     }
-                    val reply = res.text.trim()
-                    val firstChunk = reply.split(Regex("\\s+")).take(4).joinToString(" ")
-                    val firstSentence = reply.split(Regex("(?<=[.!?])\\s")).first()
-                    report.add(
-                        "voice-llm",
-                        mapOf(
-                            "model" to modelKey, "clip" to i, "wallTtftMs" to r(res.stats.wallTtftMs),
-                            "firstChunkMs" to r(firstChunkMs), "firstSentenceMs" to r(res.stats.wallFirstSentenceMs),
-                            "decodeTokPerSec" to r(res.stats.decodeTokPerSec), "prefillTokens" to res.stats.prefillTokens,
-                            "reply" to reply,
-                        ),
-                    )
-                    for ((s, _) in loaded) {
-                        val chunk = s.synthesize(firstChunk)
-                        val sentence = s.synthesize(firstSentence)
-                        report.add(
-                            "voice-tts",
-                            mapOf(
-                                "tts" to s.name, "clip" to i,
-                                "chunkFirstAudioMs" to r(chunk.firstAudioMs), "chunkRtf" to r(chunk.rtf, 3),
-                                "sentenceFirstAudioMs" to r(sentence.firstAudioMs), "sentenceRtf" to r(sentence.rtf, 3),
-                                "sentenceAudioSec" to r(sentence.audioSeconds, 2),
-                                // Composed estimate: hangover + ASR finalisation + LLM to first chunk + TTS first audio.
-                                "composedTurnMsChunk" to r(hangoverMs + asrFinal(i) + (firstChunkMs ?: res.stats.wallTotalMs) + chunk.firstAudioMs),
-                                "composedTurnMsSentence" to r(hangoverMs + asrFinal(i) + (res.stats.wallFirstSentenceMs ?: res.stats.wallTotalMs) + sentence.firstAudioMs),
-                            ),
-                        )
-                        log("tts ${s.name} clip $i chunk ${r(chunk.firstAudioMs)} ms sentence ${r(sentence.firstAudioMs)} ms")
+                    report.add("voice-tts-load", mapOf("tts" to s.name, "loadSec" to r(sec, 2)) + extra)
+                }.onFailure { report.add("voice-tts-load", mapOf("tts" to s.name, "error" to it.describe())) }.isSuccess
+            }
+            withEngine(engine()) { e, _ ->
+                warmUp(e)
+                for ((i, transcript) in transcripts.toSortedMap()) {
+                    case("voice-llm", mapOf("clip" to i)) {
+                        e.newChat(ChatSpec(systemPrompt = Fixtures.systemPrompt(today), maxOutputTokens = 96)).use { chat ->
+                            val res = chat.send(listOf(Part.Text(transcript)))
+                            val reply = res.text.trim()
+                            val firstChunk = Chunker.firstWords(reply) ?: reply
+                            val firstSentence = Chunker.firstSentence(reply) ?: reply
+                            val llmChunkMs = res.stats.wallFirstChunkMs ?: res.stats.wallTotalMs
+                            val llmSentenceMs = res.stats.wallFirstSentenceMs ?: res.stats.wallTotalMs
+                            report.add(
+                                "voice-llm",
+                                mapOf(
+                                    "model" to modelKey, "clip" to clips[i].name, "wallTtftMs" to r(res.stats.wallTtftMs),
+                                    "firstChunkMs" to r(res.stats.wallFirstChunkMs), "firstSentenceMs" to r(res.stats.wallFirstSentenceMs),
+                                    "decodeTokPerSec" to r(res.stats.decodeTokPerSec), "prefillTokens" to res.stats.prefillTokens,
+                                    "reply" to reply,
+                                ),
+                            )
+                            if (reply.isBlank()) return@use
+                            for (s in loaded) {
+                                case("voice-tts", mapOf("tts" to s.name, "clip" to clips[i].name)) {
+                                    val chunk = s.synthesize(firstChunk)
+                                    val sentence = s.synthesize(firstSentence)
+                                    val asr = asrFinals[i]
+                                    report.add(
+                                        "voice-tts",
+                                        mapOf(
+                                            "tts" to s.name, "clip" to clips[i].name,
+                                            "chunkFirstAudioMs" to r(chunk.firstAudioMs), "chunkRtf" to r(chunk.rtf, 3),
+                                            "sentenceFirstAudioMs" to r(sentence.firstAudioMs), "sentenceRtf" to r(sentence.rtf, 3),
+                                            "sentenceAudioSec" to r(sentence.audioSeconds, 2),
+                                            "firstAudioObserved" to (chunk.firstAudioObserved && sentence.firstAudioObserved),
+                                            // Sum of separately measured stages (hangover + ASR final + LLM to chunk + TTS first audio).
+                                            // A lower bound: no contention between stages. The real end-to-end number comes in M3.
+                                            "stageSumMsChunk" to r(asr?.let { hangoverMs + it + llmChunkMs + chunk.firstAudioMs }),
+                                            "stageSumMsSentence" to r(asr?.let { hangoverMs + it + llmSentenceMs + sentence.firstAudioMs }),
+                                        ),
+                                    )
+                                    log("tts ${s.name} ${clips[i].name} chunk ${r(chunk.firstAudioMs)} ms sentence ${r(sentence.firstAudioMs)} ms")
+                                }
+                            }
+                        }
                     }
                 }
             }
+        } finally {
+            synths.forEach { runCatching { it.close() } }
         }
-        loaded.forEach { (s, _) -> s.close() }
     }
-
-    private val asrFinals = mutableMapOf<Int, Double>()
-    private fun asrFinal(clip: Int): Double = asrFinals[clip] ?: 0.0
 
     // ---- T3: tool calls -----------------------------------------------------------------------
 
     private fun toolCalls() {
         withEngine(engine()) { e, _ ->
+            warmUp(e)
             for (constrained in listOf(false, true)) {
                 var correct = 0
                 var malformed = 0
@@ -372,19 +504,23 @@ class BenchRunner(
 
     private fun tamil() {
         for (act in listOf(Activation.DEFAULT, Activation.FP32)) {
-            withEngine(engine(activation = act)) { e, _ ->
-                Fixtures.tamilPrompts.forEachIndexed { i, prompt ->
-                    e.newChat(ChatSpec(systemPrompt = "நீங்கள் Argus, ஒரு உதவியாளர். தமிழில் சுருக்கமாக பதிலளிக்கவும்.", maxOutputTokens = 96)).use { chat ->
-                        val res = chat.send(listOf(Part.Text(prompt)))
-                        report.add(
-                            "tamil",
-                            mapOf(
-                                "model" to modelKey, "activation" to act.name, "case" to i, "prompt" to prompt,
-                                "reply" to res.text.trim(), "tamilRatio" to r(Metrics.tamilRatio(res.text), 3),
-                                "replacementChars" to Metrics.replacementChars(res.text), "decodeTokPerSec" to r(res.stats.decodeTokPerSec),
-                            ),
-                        )
-                        log("tamil $act #$i ratio ${r(Metrics.tamilRatio(res.text), 2)}")
+            case("tamil", mapOf("activation" to act.name)) {
+                withEngine(engine(activation = act)) { e, _ ->
+                    Fixtures.tamilPrompts.forEachIndexed { i, prompt ->
+                        case("tamil", mapOf("activation" to act.name, "case" to i)) {
+                            e.newChat(ChatSpec(systemPrompt = "நீங்கள் Argus, ஒரு உதவியாளர். தமிழில் சுருக்கமாக பதிலளிக்கவும்.", maxOutputTokens = 96)).use { chat ->
+                                val res = chat.send(listOf(Part.Text(prompt)))
+                                report.add(
+                                    "tamil",
+                                    mapOf(
+                                        "model" to modelKey, "activation" to act.name, "case" to i, "prompt" to prompt,
+                                        "reply" to res.text.trim(), "tamilRatio" to r(Metrics.tamilRatio(res.text), 3),
+                                        "replacementChars" to Metrics.replacementChars(res.text), "decodeTokPerSec" to r(res.stats.decodeTokPerSec),
+                                    ),
+                                )
+                                log("tamil $act #$i ratio ${r(Metrics.tamilRatio(res.text), 2)}")
+                            }
+                        }
                     }
                 }
             }
@@ -394,34 +530,39 @@ class BenchRunner(
     // ---- T4: soak -----------------------------------------------------------------------------
 
     private fun soak(minutes: Double) {
-        val tts = SherpaTts(SherpaTts.Kind.KOKORO, File(root, "speech/kokoro-int8-multi-lang-v1_0"), speakerId = 3).apply { load() }
-        try {
+        SherpaTts(SherpaTts.Kind.KOKORO, File(root, "speech/kokoro-int8-multi-lang-v1_0"), speakerId = 3).use { tts ->
+            tts.load()
             withEngine(engine()) { e, _ ->
-                val end = SystemClock.elapsedRealtime() + (minutes * 60_000).toLong()
+                val start = SystemClock.elapsedRealtime()
+                val end = start + (minutes * 60_000).toLong()
                 var turn = 0
                 while (SystemClock.elapsedRealtime() < end) {
-                    val prompt = Fixtures.voicePrompts[turn % Fixtures.voicePrompts.size]
-                    e.newChat(ChatSpec(systemPrompt = Fixtures.systemPrompt(today), maxOutputTokens = 96)).use { chat ->
-                        val res = chat.send(listOf(Part.Text(prompt)))
-                        val first = res.text.trim().split(Regex("(?<=[.!?])\\s")).first()
-                        val ttsStats = tts.synthesize(first)
-                        val th = Metrics.thermal(context)
-                        report.add(
-                            "soak",
-                            mapOf(
-                                "model" to modelKey, "turn" to turn, "elapsedMin" to r((minutes * 60_000 - (end - SystemClock.elapsedRealtime())) / 60_000.0, 2),
-                                "decodeTokPerSec" to r(res.stats.decodeTokPerSec), "engineTtftSec" to r(res.stats.engineTtftSec, 3),
-                                "ttsFirstAudioMs" to r(ttsStats.firstAudioMs), "thermalHeadroom10s" to r(th.headroom10s.toDouble(), 3),
-                                "thermalStatus" to th.status, "batteryTempC" to th.batteryTempC, "batteryPct" to th.batteryPct,
-                            ),
-                        )
-                        log("soak turn $turn decode ${r(res.stats.decodeTokPerSec)} tok/s headroom ${"%.2f".format(th.headroom10s)} temp ${th.batteryTempC}C")
+                    case("soak", mapOf("turn" to turn)) {
+                        val prompt = Fixtures.voicePrompts[turn % Fixtures.voicePrompts.size]
+                        e.newChat(ChatSpec(systemPrompt = Fixtures.systemPrompt(today), maxOutputTokens = 96)).use { chat ->
+                            val res = chat.send(listOf(Part.Text(prompt)))
+                            val reply = res.text.trim()
+                            val ttsStats = if (reply.isNotBlank()) tts.synthesize(Chunker.firstSentence(reply) ?: reply) else null
+                            val th = Metrics.thermal(context)
+                            report.add(
+                                "soak",
+                                mapOf(
+                                    "model" to modelKey, "turn" to turn, "elapsedMin" to r((SystemClock.elapsedRealtime() - start) / 60_000.0, 2),
+                                    "decodeTokPerSec" to r(res.stats.decodeTokPerSec), "wallTtftMs" to r(res.stats.wallTtftMs),
+                                    "ttsFirstAudioMs" to r(ttsStats?.firstAudioMs), "thermalHeadroom10s" to r(th.headroom10s.toDouble(), 3),
+                                    "thermalStatus" to th.status, "batteryTempC" to th.batteryTempC, "batteryPct" to th.batteryPct,
+                                ),
+                            )
+                            log("soak turn $turn decode ${r(res.stats.decodeTokPerSec)} tok/s headroom ${"%.2f".format(th.headroom10s)} temp ${th.batteryTempC}C")
+                        }
                     }
                     turn++
                 }
             }
-        } finally {
-            tts.close()
         }
+    }
+
+    private companion object {
+        val SUITES = listOf("cold", "llm", "screen", "voice", "tools", "tamil", "soak")
     }
 }
