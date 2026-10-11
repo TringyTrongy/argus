@@ -45,6 +45,20 @@ class Settings(context: Context) {
         get() = prefs.getString(KEY_BRAVE, "").orEmpty()
         set(value) = prefs.edit().putString(KEY_BRAVE, value.trim()).apply()
 
+    private val _wakeWord = MutableStateFlow(prefs.getBoolean(KEY_WAKE, false))
+    /** "Hey Argus" listens all the time while on. Off by default: it costs battery and can false-trigger. */
+    val wakeWord: StateFlow<Boolean> = _wakeWord.asStateFlow()
+
+    fun setWakeWord(on: Boolean) {
+        prefs.edit().putBoolean(KEY_WAKE, on).apply()
+        _wakeWord.value = on
+    }
+
+    /** First-run setup has been completed or skipped. */
+    var setupDone: Boolean
+        get() = prefs.getBoolean(KEY_SETUP, false)
+        set(value) = prefs.edit().putBoolean(KEY_SETUP, value).apply()
+
     var currentConversationId: String?
         get() = prefs.getString(KEY_CURRENT, null)
         set(value) = prefs.edit().putString(KEY_CURRENT, value).apply()
@@ -67,6 +81,8 @@ class Settings(context: Context) {
         const val KEY_MODEL = "model"
         const val KEY_CURRENT = "current_conversation"
         const val KEY_SEARCH = "search_provider"
+        const val KEY_WAKE = "wake_word"
+        const val KEY_SETUP = "setup_done"
         const val KEY_EXA = "exa_key"
         const val KEY_BRAVE = "brave_key"
     }

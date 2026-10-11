@@ -53,6 +53,15 @@ if ($count -lt 3) {
     Write-Host "ok   $remote/speech/$kokoro"
 }
 
+$kws = "$speech\kws"
+if (Test-Path "$kws\keywords.txt") {
+    foreach ($f in @("encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt", "keywords.txt")) {
+        Push-IfMissing "$kws\$f" "$remote/speech/kws/$f"
+    }
+} else {
+    Write-Host "skip wake word: run .\scripts\fetch-wake-model.ps1 first"
+}
+
 $moon = "small-streaming"
 $have = (& adb shell "ls '$remote/speech/moonshine/$moon' 2>/dev/null | wc -l") -as [int]
 if ($have -ge 2) {

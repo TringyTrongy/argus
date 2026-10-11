@@ -53,7 +53,7 @@ import dev.argus.app.settings.SearchProvider
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(vm: ConversationViewModel, onBack: () -> Unit) {
+fun SettingsScreen(vm: ConversationViewModel, onBack: () -> Unit, onSetup: () -> Unit) {
     val ui by vm.state.collectAsStateWithLifecycle()
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
@@ -90,6 +90,16 @@ fun SettingsScreen(vm: ConversationViewModel, onBack: () -> Unit) {
                         )
                     }
                 }
+            }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .clickable(onClick = onSetup)
+                    .padding(horizontal = 24.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(stringResource(R.string.settings_setup), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Section(stringResource(R.string.settings_conversations)) {

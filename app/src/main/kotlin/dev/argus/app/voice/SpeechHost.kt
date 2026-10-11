@@ -5,7 +5,10 @@ import android.util.Log
 import dev.argus.core.speech.MoonshineAsr
 import dev.argus.core.speech.SherpaTts
 import dev.argus.core.speech.SileroVad
+import dev.argus.app.net.NetworkTracker
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -45,6 +48,20 @@ class SpeechHost(private val context: Context, private val scope: CoroutineScope
         private set
     lateinit var tts: SherpaTts
         private set
+
+    /**
+     * Downloads Moonshine (the one speech model that can come straight from its CDN), counted by the
+     * network tracker so the lamp shows it. Then loads everything.
+     */
+    suspend fun downloadAsr(network: NetworkTracker, onProgress: (Float) -> Unit) {
+        network.track {
+            withContext(Dispatchers.IO) {
+                MoonshineAsr(MoonshineAsr.Size.SMALL, moonshineDir).use { it.download(onProgress) }
+            }
+        }
+        _state.value = SpeechState.Unloaded
+        ensureLoaded()
+    }
 
     @Synchronized
     fun ensureLoaded() {

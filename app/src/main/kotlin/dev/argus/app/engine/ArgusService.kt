@@ -59,7 +59,7 @@ class ArgusService : Service() {
             return START_NOT_STICKY
         }
         if (!foreground) return START_NOT_STICKY
-        if (intent?.action == ACTION_MIC) {
+        if (intent?.getBooleanExtra(EXTRA_WAKE, false) == true || intent?.action == ACTION_MIC) {
             // The app is in the foreground (the user just pressed talk), so the microphone type may be added.
             runCatching {
                 startForeground(
@@ -70,10 +70,12 @@ class ArgusService : Service() {
         }
         graph.engine.ensureLoaded()
         graph.speech.ensureLoaded()
+        if (intent?.hasExtra(EXTRA_WAKE) == true) graph.wake.setEnabled(intent.getBooleanExtra(EXTRA_WAKE, false))
         return START_STICKY
     }
 
     override fun onDestroy() {
+        graph.wake.setEnabled(false)
         scope.cancel()
         super.onDestroy()
     }
@@ -87,6 +89,7 @@ class ArgusService : Service() {
             is EngineState.MissingModel -> getString(R.string.notif_missing)
             is EngineState.Failed -> getString(R.string.notif_failed)
             EngineState.Unloaded -> getString(R.string.notif_unloaded)
+            is EngineState.Paused -> getString(R.string.notif_paused, state.reason)
         }
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
@@ -112,9 +115,12 @@ class ArgusService : Service() {
         private const val ID = 1
         private const val ACTION_STOP = "dev.argus.app.STOP"
         private const val ACTION_MIC = "dev.argus.app.MIC"
+        private const val EXTRA_WAKE = "wake"
 
-        fun start(context: Context) {
-            context.startForegroundService(Intent(context, ArgusService::class.java))
+        fun start(context: Context, wake: Boolean? = null) {
+            val intent = Intent(context, ArgusService::class.java)
+            wake?.let { intent.putExtra(EXTRA_WAKE, it) }
+            context.startForegroundService(intent)
         }
 
         /** Keeps the microphone usable if the user leaves the app mid-turn. Call while the app is visible. */

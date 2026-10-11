@@ -16,7 +16,16 @@ import dev.argus.app.settings.SearchProvider
 import dev.argus.app.voice.SpeechState
 import dev.argus.app.voice.VoiceEvent
 import dev.argus.app.voice.VoiceState
+import android.provider.OpenableColumns
+import android.util.Log
+import dev.argus.app.engine.ArgusService
+import dev.argus.app.engine.EngineHost
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import java.io.File
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -42,7 +51,7 @@ data class UiState(
             voice == VoiceState.SPEAKING -> FieldState.SPEAKING
             activity == Activity.THINKING || voice == VoiceState.THINKING -> FieldState.THINKING
             engine is EngineState.Loading -> FieldState.LOADING
-            engine is EngineState.MissingModel || engine is EngineState.Failed -> FieldState.MISSING
+            engine is EngineState.MissingModel || engine is EngineState.Failed || engine is EngineState.Paused -> FieldState.MISSING
             else -> FieldState.IDLE
         }
 }
@@ -115,6 +124,80 @@ class ConversationViewModel(app: Application) : AndroidViewModel(app) {
     fun discard(c: Conversation) = g.store.discard(c)
     fun setHistoryMode(mode: HistoryMode) = g.settings.setHistoryMode(mode)
     fun setModel(choice: ModelChoice) = g.settings.setModel(choice)
+
+    // ---- Setup ----
+
+    private val _importProgress = MutableStateFlow<Float?>(null)
+    /** Copying a model file the user picked: 0..1, or null when idle. */
+    val importProgress: StateFlow<Float?> = _importProgress.asStateFlow()
+
+    /** Copies a picked .litertlm file into the models folder, then loads it. */
+    fun importModel(uri: Uri) {
+        if (_importProgress.value != null) return
+        _importProgress.value = 0f
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val app = getApplication<Application>()
+                val name = app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) c.getString(0) to c.getLong(1) else null
+                }
+                val target = if (name?.first?.contains("E4B", ignoreCase = true) == true) EngineHost.E4B_FILE else EngineHost.E2B_FILE
+                val size = name?.second ?: -1L
+                val dir = g.engine.modelsDir.apply { mkdirs() }
+                val tmp = File(dir, "$target.part")
+                app.contentResolver.openInputStream(uri)!!.use { input ->
+                    tmp.outputStream().use { out ->
+                        val buf = ByteArray(1 shl 20)
+                        var copied = 0L
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            copied += n
+                            if (size > 0) _importProgress.value = copied.toFloat() / size
+                        }
+                    }
+                }
+                check(tmp.renameTo(File(dir, target))) { "Could not save the model" }
+                g.engine.ensureLoaded()
+            } catch (t: Throwable) {
+                Log.e("Argus", "Model import failed", t)
+            } finally {
+                _importProgress.value = null
+            }
+        }
+    }
+
+    private val _speechDownload = MutableStateFlow<Float?>(null)
+    val speechDownload: StateFlow<Float?> = _speechDownload.asStateFlow()
+
+    fun downloadSpeech() {
+        if (_speechDownload.value != null) return
+        _speechDownload.value = 0f
+        viewModelScope.launch {
+            try {
+                g.speech.downloadAsr(g.network) { _speechDownload.value = it }
+            } catch (t: Throwable) {
+                Log.e("Argus", "Speech model download failed", t)
+            } finally {
+                _speechDownload.value = null
+            }
+        }
+    }
+
+    val wakeWordEnabled: StateFlow<Boolean> = g.settings.wakeWord
+    val wakeState = g.wake.state
+
+    fun setWakeWord(on: Boolean) {
+        g.settings.setWakeWord(on)
+        ArgusService.start(getApplication(), wake = on)
+    }
+
+    fun finishSetup() {
+        g.settings.setupDone = true
+    }
+
+    val setupDone: Boolean get() = g.settings.setupDone
     val searchProvider = g.settings.searchProvider
     fun setSearchProvider(p: SearchProvider) = g.settings.setSearchProvider(p)
     var exaKey: String

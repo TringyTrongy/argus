@@ -32,6 +32,15 @@ class MoonshineAsr(val size: Size, private val modelDir: File) : AutoCloseable {
         }
     }
 
+    /** Downloads the model files (network), reporting overall progress 0..1. Blocking. */
+    fun download(onProgress: (Float) -> Unit) {
+        val spec = ModelSpec.stt("en", size.arch, false)
+        AssetDownloader().ensureModelPresent(modelDir, spec) { _, index, total, done, bytes ->
+            val file = if (bytes > 0) done.toFloat() / bytes else 0f
+            onProgress(((index - 1).coerceAtLeast(0) + file) / total.coerceAtLeast(1))
+        }
+    }
+
     /** True when the model files are already on the phone (no network). */
     fun isModelPresent(): Boolean = AssetDownloader().isModelPresent(modelDir, ModelSpec.stt("en", size.arch, false))
 

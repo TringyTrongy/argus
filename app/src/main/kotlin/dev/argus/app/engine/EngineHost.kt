@@ -26,6 +26,8 @@ sealed interface EngineState {
     data class Loading(val model: String) : EngineState
     data class Ready(val model: String, val initSec: Double) : EngineState
     data class Failed(val model: String, val message: String) : EngineState
+    /** Unloaded on purpose, e.g. while the phone is too hot. Loads again when the reason clears. */
+    data class Paused(val reason: String) : EngineState
 }
 
 /**
@@ -96,6 +98,13 @@ class EngineHost(private val context: Context, private val settings: Settings, p
     }
 
     /** Frees the model. A later [ensureLoaded] queues behind the close on the engine thread. */
+    /** Unloads and records why; [ensureLoaded] brings it back. */
+    @Synchronized
+    fun pause(reason: String) {
+        unload()
+        _state.value = EngineState.Paused(reason)
+    }
+
     @Synchronized
     fun unload() {
         _state.value = EngineState.Unloaded

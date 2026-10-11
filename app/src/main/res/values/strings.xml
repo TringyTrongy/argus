@@ -10,6 +10,9 @@
     <string name="notif_failed">The model couldn’t load</string>
     <string name="notif_unloaded">Model unloaded</string>
     <string name="notif_stop">Stop</string>
+    <string name="notif_paused">Paused: %1$s</string>
+    <string name="status_paused">paused</string>
+    <string name="caption_paused">paused · %1$s</string>
 
     <!-- Status and captions. Instrument markings are lower case on purpose. -->
     <string name="status_ready">on this phone · %1$s</string>
@@ -111,6 +114,38 @@
     <string name="details_reading_value">%1$d tokens</string>
     <string name="details_speed">Writing speed</string>
     <string name="details_speed_value">%1$s tokens/s</string>
+
+    <!-- First-run setup -->
+    <string name="setup_title">Set up Argus</string>
+    <string name="setup_intro">Everything runs on this phone. Two steps are needed; the rest make Argus hands-free.</string>
+    <string name="setup_optional">optional</string>
+    <string name="setup_allow">Allow</string>
+    <string name="setup_open">Open</string>
+    <string name="setup_download">Download</string>
+    <string name="setup_choose_file">Choose file</string>
+    <string name="setup_skip">Skip for now</string>
+    <string name="setup_start">Start using Argus</string>
+    <string name="setup_mic">Microphone</string>
+    <string name="setup_mic_todo">Argus listens only when you ask, or for its name if you turn that on</string>
+    <string name="setup_mic_done">Allowed. Argus listens only when you ask.</string>
+    <string name="setup_model">Model</string>
+    <string name="setup_model_todo">Copy a Gemma 4 .litertlm file to the phone, or choose it here</string>
+    <string name="setup_model_importing">Copying the model…</string>
+    <string name="setup_model_done">%1$s is on this phone</string>
+    <string name="setup_notifications">Notifications</string>
+    <string name="setup_notifications_detail">Shows that Argus is ready and lets you stop it</string>
+    <string name="setup_speech">Speech</string>
+    <string name="setup_speech_done">Speech recognition and voice are on this phone</string>
+    <string name="setup_speech_asr">The speech recognizer is missing; download it once</string>
+    <string name="setup_speech_downloading">Downloading the speech recognizer…</string>
+    <string name="setup_speech_push">Speech models are missing; push them with scripts\\push-models.ps1</string>
+    <string name="setup_assistant">Power-button assistant</string>
+    <string name="setup_assistant_detail">Hold the power button to ask about your screen</string>
+    <string name="setup_wake">“Hey Argus”</string>
+    <string name="setup_wake_detail">Always listening for its name. Uses battery and may wake by mistake a few times a day.</string>
+    <string name="setup_wake_missing">Needs the wake-word model on the phone</string>
+    <string name="setup_wake_needs_assistant">Works with the screen off only when Argus is the default assistant</string>
+    <string name="settings_setup">Setup checklist</string>
 
     <!-- Settings -->
     <string name="settings">Settings</string>

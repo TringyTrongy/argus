@@ -8,6 +8,7 @@ import android.service.voice.VoiceInteractionSessionService
 import android.speech.RecognitionService
 import android.util.Log
 import dev.argus.app.engine.ArgusService
+import dev.argus.app.graph
 
 /**
  * Makes Argus selectable as the default digital assistant. The system keeps this service bound
@@ -16,8 +17,22 @@ import dev.argus.app.engine.ArgusService
 class ArgusInteractionService : VoiceInteractionService() {
     override fun onReady() {
         super.onReady()
-        // Starting the foreground service from onReady is allowed for the assistant; it loads the model.
-        runCatching { ArgusService.start(this) }.onFailure { Log.w("Argus", "Could not start the service from onReady", it) }
+        instance = this
+        // The assistant may start a foreground service from onReady, microphone type included
+        // (exempt from the while-in-use rule), which is what keeps "Hey Argus" listening.
+        runCatching { ArgusService.start(this, wake = graph.settings.wakeWord.value) }
+            .onFailure { Log.w("Argus", "Could not start the service from onReady", it) }
+    }
+
+    override fun onShutdown() {
+        instance = null
+        super.onShutdown()
+    }
+
+    companion object {
+        /** Set while Argus is the active assistant; lets the wake word open the overlay. */
+        @Volatile var instance: ArgusInteractionService? = null
+            private set
     }
 }
 

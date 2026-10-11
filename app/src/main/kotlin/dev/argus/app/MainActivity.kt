@@ -19,6 +19,7 @@ import dev.argus.app.engine.ArgusService
 import dev.argus.app.ui.ConversationScreen
 import dev.argus.app.ui.ConversationViewModel
 import dev.argus.app.ui.SettingsScreen
+import dev.argus.app.ui.SetupScreen
 import dev.argus.app.ui.SharedInput
 import dev.argus.app.ui.theme.ArgusTheme
 
@@ -40,9 +41,15 @@ class MainActivity : ComponentActivity() {
         setContent {
             ArgusTheme {
                 var settings by rememberSaveable { mutableStateOf(false) }
-                if (settings) {
+                var setup by rememberSaveable { mutableStateOf(!vm.setupDone) }
+                if (setup) {
+                    SetupScreen(vm, onDone = {
+                        vm.finishSetup()
+                        setup = false
+                    })
+                } else if (settings) {
                     BackHandler { settings = false }
-                    SettingsScreen(vm, onBack = { settings = false })
+                    SettingsScreen(vm, onBack = { settings = false }, onSetup = { setup = true })
                 } else {
                     ConversationScreen(
                         vm = vm,

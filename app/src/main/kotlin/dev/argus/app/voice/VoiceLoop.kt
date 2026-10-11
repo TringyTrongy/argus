@@ -97,7 +97,7 @@ class VoiceLoop(
     /** The talk key: start listening, finish the utterance now, or stop Argus talking. */
     fun tap() {
         when (_state.value) {
-            VoiceState.IDLE -> start()
+            VoiceState.IDLE -> start(quiet = false)
             VoiceState.LISTENING -> endRequested = true
             VoiceState.THINKING, VoiceState.SPEAKING -> {
                 out?.stop()
@@ -118,8 +118,17 @@ class VoiceLoop(
     /** Voice can run: both the model and the speech models are loaded. */
     val ready: Boolean get() = engine.state.value is EngineState.Ready && speech.state.value is SpeechState.Ready
 
-    private fun start() {
+    /**
+     * Starts a turn because "Hey Argus" was heard. If no question follows within 3 s it ends without
+     * a word: that silence is the second check against false wakes.
+     */
+    fun startFromWake() = start(quiet = true)
+
+    @Volatile private var quiet = false
+
+    private fun start(quiet: Boolean) {
         if (!ready || sessionOpen) return
+        this.quiet = quiet
         sessionOpen = true
         val mine = ++session
         try {
@@ -197,13 +206,14 @@ class VoiceLoop(
     private fun listen(frame: FloatArray, p: Float) {
         stream?.push(frame)
         speechRun = if (p > 0.5f) speechRun + 1 else 0
+        if (speechRun >= 3) quiet = false
         if (speechRun >= 3) heardSpeech = true
         if (heardSpeech) silenceMs = if (p < 0.35f) silenceMs + FRAME_MS else 0
         val elapsedMs = (System.nanoTime() - listenStartNs) / 1_000_000
         when {
             endRequested || (heardSpeech && silenceMs >= hangoverMs) || elapsedMs > MAX_UTTERANCE_MS -> finishUtterance()
-            !heardSpeech && elapsedMs > NO_SPEECH_MS -> {
-                _events.tryEmit(VoiceEvent.NotHeard)
+            !heardSpeech && elapsedMs > (if (quiet) WAKE_NO_SPEECH_MS else NO_SPEECH_MS) -> {
+                if (!quiet) _events.tryEmit(VoiceEvent.NotHeard)
                 endSession()
             }
         }
@@ -297,6 +307,7 @@ class VoiceLoop(
         const val PRE_ROLL_FRAMES = 16 // about half a second
         const val BARGE_IN_MS = 200
         const val NO_SPEECH_MS = 7000L
+        const val WAKE_NO_SPEECH_MS = 3000L
         const val MAX_UTTERANCE_MS = 30_000L
     }
 }

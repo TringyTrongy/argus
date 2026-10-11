@@ -369,6 +369,7 @@ internal fun StatusLamp(ui: UiState) {
         is EngineState.MissingModel -> stringResource(R.string.status_missing)
         is EngineState.Failed -> stringResource(R.string.status_failed)
         EngineState.Unloaded -> stringResource(R.string.status_loading)
+        is EngineState.Paused -> stringResource(R.string.status_paused)
     }
     Row(
         Modifier.heightIn(min = 32.dp).padding(start = 10.dp, end = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
@@ -425,6 +426,7 @@ private fun Instrument(ui: UiState, compact: Boolean, voiceLevel: () -> Float) {
         ui.engine is EngineState.Loading -> stringResource(R.string.caption_loading, (ui.engine as EngineState.Loading).model)
         ui.engine is EngineState.MissingModel -> stringResource(R.string.caption_missing)
         ui.engine is EngineState.Failed -> stringResource(R.string.caption_failed)
+        ui.engine is EngineState.Paused -> stringResource(R.string.caption_paused, (ui.engine as EngineState.Paused).reason)
         else -> stringResource(R.string.caption_ready)
     }
     val label = stringResource(R.string.cd_voice_field, caption)
