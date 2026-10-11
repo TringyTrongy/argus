@@ -249,6 +249,7 @@ class VoiceLoop(
             hooks = Assistant.Hooks(
                 onReplyCreated = { replyId = it },
                 onDelta = chunker::add,
+                onFiller = { speaker.say(SpeechChunker.Chunk(it, 0, 0)) },
                 onComplete = { ok ->
                     if (ok) chunker.finish()
                     speaker.endOfText()

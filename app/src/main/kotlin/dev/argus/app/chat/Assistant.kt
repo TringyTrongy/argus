@@ -17,6 +17,10 @@ import dev.argus.core.llm.ChatSpec
 import dev.argus.core.llm.HistoryMessage
 import dev.argus.core.llm.LlmChat
 import dev.argus.core.llm.Part
+import dev.argus.core.llm.ToolSpec
+import dev.argus.app.net.FreshnessRouter
+import dev.argus.app.net.Route
+import dev.argus.app.net.SearchService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -43,6 +47,7 @@ class Assistant(
     private val context: Context,
     private val engine: EngineHost,
     private val store: ConversationStore,
+    private val search: SearchService,
     private val scope: CoroutineScope,
 ) {
     private val _activity = MutableStateFlow(Activity.IDLE)
@@ -52,6 +57,7 @@ class Assistant(
     private var chat: LlmChat? = null
     private var chatFor: String? = null
     private var chatGeneration = -1
+    private var chatCreatedAt = 0L
 
     @Volatile private var stopRequested = false
     /** Set by [interrupt]: how much of the reply was spoken before the user cut in. */
@@ -61,6 +67,8 @@ class Assistant(
     class Hooks(
         val onReplyCreated: (replyId: String) -> Unit = {},
         val onDelta: (String) -> Unit = {},
+        /** Something short to say while Argus searches ("Checking the web."), not part of the reply. */
+        val onFiller: (String) -> Unit = {},
         /** The reply is complete (or failed or stopped); [ok] is false when nothing should be spoken. */
         val onComplete: (ok: Boolean) -> Unit = {},
     )
@@ -90,20 +98,70 @@ class Assistant(
                 store.addTurn(reply)
                 hooks?.onReplyCreated?.invoke(reply.id)
                 val model = (engine.state.value as? EngineState.Ready)?.model ?: error("The model isn't ready yet")
-                val parts = buildList {
-                    imageFile?.let { add(Part.ImageFile(it)) }
-                    val question = text.trim()
-                    when {
-                        screenText != null -> add(Part.Text("Text on the user's screen:\n$screenText\n\nQuestion: $question"))
-                        question.isNotEmpty() -> add(Part.Text(question))
+                val question = text.trim()
+                val route = FreshnessRouter.route(question, hasScreen = screenText != null || imageFile != null)
+                val recency = FreshnessRouter.recency(question)
+                var searches = 0
+                var offline = false
+                var filled = false
+                fun filler() {
+                    if (!filled) hooks?.onFiller?.invoke(CHECKING)
+                    filled = true
+                }
+
+                // Facts that change: search first, so the model answers from fresh results.
+                var preface: String? = null
+                if (route == Route.FORCE) {
+                    filler()
+                    preface = when (val o = search.search(FreshnessRouter.query(question), recency)) {
+                        is SearchService.Outcome.Found -> {
+                            searches++
+                            "Web search results from just now (${o.provider}):\n${SearchService.format(o.results)}\n\n" +
+                                "Answer from these results in at most two spoken sentences and name the source."
+                        }
+                        is SearchService.Outcome.Unavailable -> {
+                            offline = true
+                            "You could not search the web just now (${o.reason}). Answer from what you know and say it may be out of date, " +
+                                "because your information goes to ${Prompts.KNOWLEDGE_CUTOFF}."
+                        }
                     }
                 }
-                val result = engine.run { e ->
-                    val c = chatFor(e, prior)
-                    c.send(parts) { delta ->
-                        store.updateTurn(reply.id) { it.copy(text = (it.text + delta).trimStart()) }
-                        hooks?.onDelta?.invoke(delta)
+                val parts = buildList {
+                    imageFile?.let { add(Part.ImageFile(it)) }
+                    val body = when {
+                        screenText != null -> "Text on the user's screen:\n$screenText\n\nQuestion: $question"
+                        else -> question
                     }
+                    val full = listOfNotNull(preface, body.ifEmpty { null }).joinToString("\n\n")
+                    if (full.isNotEmpty()) add(Part.Text(full))
+                }
+                val onText: (String) -> Unit = { delta ->
+                    store.updateTurn(reply.id) { it.copy(text = (it.text + delta).trimStart()) }
+                    hooks?.onDelta?.invoke(delta)
+                }
+                val first = engine.run { e -> chatFor(e, prior).send(parts, onText) }
+                var result = first
+                // The model asked to search: run it and hand the results back, at most twice.
+                var rounds = 0
+                while (rounds < 2 && interruptedAt == null && !stopRequested) {
+                    val call = result.toolCalls.firstOrNull { it.name == WEB_SEARCH.name } ?: break
+                    rounds++
+                    filler()
+                    val q = FreshnessRouter.query(call.arguments["query"]?.toString().orEmpty().ifBlank { question })
+                    val response = when (val o = search.search(q, recency)) {
+                        is SearchService.Outcome.Found -> {
+                            searches++
+                            mapOf("results" to SearchService.format(o.results), "source" to o.provider)
+                        }
+                        is SearchService.Outcome.Unavailable -> {
+                            offline = true
+                            mapOf(
+                                "error" to "Search unavailable: ${o.reason}",
+                                "instruction" to "Answer from memory and say it may be out of date (your information goes to ${Prompts.KNOWLEDGE_CUTOFF}).",
+                            )
+                        }
+                    }
+                    result = engine.run { checkNotNull(chat).sendToolResults(listOf(WEB_SEARCH.name to gson.toJson(response)), onText) }
                 }
                 val cut = interruptedAt
                 // After a stop the runtime's conversation state is uncertain; rebuild it from history next turn.
@@ -111,14 +169,17 @@ class Assistant(
                 val s = result.stats
                 store.updateTurn(reply.id, persist = true) {
                     it.copy(
-                        text = result.text.trim().ifEmpty { it.text.trim() },
+                        text = it.text.trim().ifEmpty { result.text.trim() },
                         status = when {
                             cut != null -> TurnStatus.INTERRUPTED
                             stopRequested -> TurnStatus.STOPPED
                             else -> TurnStatus.DONE
                         },
                         spokenChars = cut,
-                        details = TurnDetails(model, s.wallTtftMs, s.wallFirstSentenceMs, s.wallTotalMs, s.decodeTokPerSec, s.prefillTokens),
+                        details = TurnDetails(
+                            model, first.stats.wallTtftMs, s.wallFirstSentenceMs, s.wallTotalMs, s.decodeTokPerSec, first.stats.prefillTokens,
+                            usedInternet = searches > 0, searches = searches, offline = offline && searches == 0,
+                        ),
                     )
                 }
                 ok = !stopRequested && cut == null
@@ -178,23 +239,27 @@ class Assistant(
     /** Returns the model conversation for [prior], restoring its text history when needed. Engine thread only. */
     private fun chatFor(e: dev.argus.core.llm.LlmEngine, prior: Conversation): LlmChat {
         val current = chat
-        val reusable = current != null && chatFor == prior.id && chatGeneration == engine.generation &&
+        // The system prompt carries the date and time, so an old conversation is rebuilt (from history).
+        val fresh = System.currentTimeMillis() - chatCreatedAt < CHAT_MAX_AGE_MS
+        val reusable = current != null && fresh && chatFor == prior.id && chatGeneration == engine.generation &&
             runCatching { current.tokenCount() }.getOrDefault(Int.MAX_VALUE) < CONTEXT_REFRESH_TOKENS
         if (reusable) return current!!
         dropChat()
-        val fresh = e.newChat(
+        val created = e.newChat(
             ChatSpec(
                 systemPrompt = Prompts.system(),
                 temperature = 0.7,
                 topK = 40,
                 maxOutputTokens = MAX_OUTPUT_TOKENS,
+                tools = listOf(WEB_SEARCH),
                 history = historyOf(prior),
             ),
         )
-        chat = fresh
+        chat = created
         chatFor = prior.id
         chatGeneration = engine.generation
-        return fresh
+        chatCreatedAt = System.currentTimeMillis()
+        return created
     }
 
     private fun dropChat() {
@@ -255,6 +320,17 @@ class Assistant(
 
     private companion object {
         const val TAG = "Argus"
+        const val CHECKING = "Checking the web."
+        const val CHAT_MAX_AGE_MS = 60 * 60 * 1000L
+        val gson = com.google.gson.Gson()
+
+        /** One argument only: small models pass single-argument calls far more reliably (research §7). */
+        val WEB_SEARCH = ToolSpec(
+            name = "web_search",
+            description = "Search the web for facts that change: news, prices, scores, weather, current officeholders, " +
+                "recent releases, opening hours. Use it whenever the answer may have changed since your knowledge cutoff.",
+            params = listOf(ToolSpec.Param("query", "string", "A short web search query, under 12 words")),
+        )
         const val MAX_OUTPUT_TOKENS = 512
         const val MAX_IMAGE_EDGE = 1024
         /** Engine context is 4096 tokens; start a fresh conversation (with trimmed history) before it fills. */

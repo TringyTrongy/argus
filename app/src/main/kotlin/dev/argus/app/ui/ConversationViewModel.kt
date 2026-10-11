@@ -12,6 +12,7 @@ import dev.argus.app.engine.EngineState
 import dev.argus.app.graph
 import dev.argus.app.settings.HistoryMode
 import dev.argus.app.settings.ModelChoice
+import dev.argus.app.settings.SearchProvider
 import dev.argus.app.voice.SpeechState
 import dev.argus.app.voice.VoiceEvent
 import dev.argus.app.voice.VoiceState
@@ -114,4 +115,12 @@ class ConversationViewModel(app: Application) : AndroidViewModel(app) {
     fun discard(c: Conversation) = g.store.discard(c)
     fun setHistoryMode(mode: HistoryMode) = g.settings.setHistoryMode(mode)
     fun setModel(choice: ModelChoice) = g.settings.setModel(choice)
+    val searchProvider = g.settings.searchProvider
+    fun setSearchProvider(p: SearchProvider) = g.settings.setSearchProvider(p)
+    var exaKey: String
+        get() = g.settings.exaKey
+        set(value) { g.settings.exaKey = value }
+    var braveKey: String
+        get() = g.settings.braveKey
+        set(value) { g.settings.braveKey = value }
 }

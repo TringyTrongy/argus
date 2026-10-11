@@ -48,6 +48,19 @@
     <string name="mark_interrupted">You spoke over this answer</string>
     <string name="mark_failed">Something went wrong: %1$s</string>
     <string name="mark_online">Used the internet</string>
+    <plurals name="mark_searches">
+        <item quantity="one">Used the internet · %d search</item>
+        <item quantity="other">Used the internet · %d searches</item>
+    </plurals>
+    <string name="mark_offline">Couldn’t go online · may be out of date</string>
+    <string name="settings_search">Web search</string>
+    <string name="settings_search_sub">Only for facts that change. The lamp lights whenever Argus is online.</string>
+    <string name="settings_search_exa_sub">Fast; free monthly credit, no card</string>
+    <string name="settings_search_brave_sub">Independent index; needs a card</string>
+    <string name="settings_search_off_sub">Never go online; answers may be out of date</string>
+    <string name="settings_exa_key">Exa API key</string>
+    <string name="settings_brave_key">Brave Search API key</string>
+    <string name="settings_key_saved">Saved on this phone</string>
     <string name="caption_listening">listening</string>
     <string name="caption_speaking">speaking · tap to stop</string>
     <string name="not_heard">Didn’t catch that</string>

@@ -16,6 +16,9 @@ enum class HistoryMode {
 /** Which Gemma 4 file to load. AUTO prefers E4B when it is present and the phone has the memory for it. */
 enum class ModelChoice(val label: String) { AUTO("Automatic"), E2B("Gemma 4 E2B"), E4B("Gemma 4 E4B") }
 
+/** Which web search provider web_search uses first; the other is the fallback when it has a key. */
+enum class SearchProvider(val label: String) { EXA("Exa"), BRAVE("Brave Search"), OFF("Off") }
+
 /** User preferences, persisted in SharedPreferences and exposed as flows. */
 class Settings(context: Context) {
     private val prefs = context.getSharedPreferences("argus", Context.MODE_PRIVATE)
@@ -25,6 +28,22 @@ class Settings(context: Context) {
 
     private val _model = MutableStateFlow(enumPref(KEY_MODEL, ModelChoice.AUTO))
     val model: StateFlow<ModelChoice> = _model.asStateFlow()
+
+    private val _searchProvider = MutableStateFlow(enumPref(KEY_SEARCH, SearchProvider.EXA))
+    val searchProvider: StateFlow<SearchProvider> = _searchProvider.asStateFlow()
+
+    fun setSearchProvider(p: SearchProvider) {
+        prefs.edit().putString(KEY_SEARCH, p.name).apply()
+        _searchProvider.value = p
+    }
+
+    /** API keys stay in app-private storage on the phone; they are sent only to their own provider. */
+    var exaKey: String
+        get() = prefs.getString(KEY_EXA, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_EXA, value.trim()).apply()
+    var braveKey: String
+        get() = prefs.getString(KEY_BRAVE, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_BRAVE, value.trim()).apply()
 
     var currentConversationId: String?
         get() = prefs.getString(KEY_CURRENT, null)
@@ -47,5 +66,8 @@ class Settings(context: Context) {
         const val KEY_HISTORY = "history_mode"
         const val KEY_MODEL = "model"
         const val KEY_CURRENT = "current_conversation"
+        const val KEY_SEARCH = "search_provider"
+        const val KEY_EXA = "exa_key"
+        const val KEY_BRAVE = "brave_key"
     }
 }

@@ -36,6 +36,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.Placeholder
@@ -152,9 +153,10 @@ private fun Marks(turn: Turn) {
         turn.details?.usedInternet == true -> { {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(Modifier.size(8.dp).clip(CircleShape).background(scheme.tertiary))
-                Text(stringResource(R.string.mark_online), style = style, color = scheme.onSurfaceVariant)
+                Text(pluralStringResource(R.plurals.mark_searches, turn.details.searches, turn.details.searches), style = style, color = scheme.onSurfaceVariant)
             }
         } }
+        turn.details?.offline == true -> { { Text(stringResource(R.string.mark_offline), style = style, color = scheme.onSurfaceVariant) } }
         else -> null
     }
     line?.let { Box(Modifier.padding(top = 6.dp)) { it() } }

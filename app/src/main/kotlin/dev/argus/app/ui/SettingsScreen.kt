@@ -30,7 +30,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
@@ -42,6 +49,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.argus.app.R
 import dev.argus.app.settings.HistoryMode
 import dev.argus.app.settings.ModelChoice
+import dev.argus.app.settings.SearchProvider
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -95,6 +103,26 @@ fun SettingsScreen(vm: ConversationViewModel, onBack: () -> Unit) {
                 ) { vm.setHistoryMode(HistoryMode.HISTORY) }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            val provider by vm.searchProvider.collectAsStateWithLifecycle()
+            Section(stringResource(R.string.settings_search)) {
+                Text(
+                    stringResource(R.string.settings_search_sub),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+                )
+                for (p in SearchProvider.entries) {
+                    val sub = when (p) {
+                        SearchProvider.EXA -> R.string.settings_search_exa_sub
+                        SearchProvider.BRAVE -> R.string.settings_search_brave_sub
+                        SearchProvider.OFF -> R.string.settings_search_off_sub
+                    }
+                    Choice(p.label, stringResource(sub), provider == p) { vm.setSearchProvider(p) }
+                }
+                KeyField(stringResource(R.string.settings_exa_key), vm.exaKey) { vm.exaKey = it }
+                KeyField(stringResource(R.string.settings_brave_key), vm.braveKey) { vm.braveKey = it }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Section(stringResource(R.string.settings_model)) {
                 for (choice in ModelChoice.entries) {
                     val sub = when (choice) {
@@ -120,6 +148,25 @@ private fun Section(title: String, content: @Composable () -> Unit) {
         )
         content()
     }
+}
+
+/** An API key: masked, saved as it is typed, never shown back in full. */
+@Composable
+private fun KeyField(label: String, initial: String, onSave: (String) -> Unit) {
+    var value by rememberSaveable { mutableStateOf(initial) }
+    OutlinedTextField(
+        value = value,
+        onValueChange = {
+            value = it
+            onSave(it)
+        },
+        label = { Text(label) },
+        supportingText = { if (value.isNotBlank()) Text(stringResource(R.string.settings_key_saved)) },
+        singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp),
+    )
 }
 
 @Composable

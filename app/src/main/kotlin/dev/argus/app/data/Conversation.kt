@@ -24,6 +24,10 @@ data class TurnDetails(
     val decodeTokPerSec: Double?,
     val prefillTokens: Int?,
     val usedInternet: Boolean = false,
+    /** Web searches run for this reply. */
+    val searches: Int = 0,
+    /** Argus wanted to search but couldn't (offline, no key, error); the answer came from memory. */
+    val offline: Boolean = false,
     /** Spoken turns: from the end of the user's speech to the final transcript. */
     val heardMs: Double? = null,
     /** Spoken turns: from the end of the user's speech to Argus's first audio. The 3-second target. */

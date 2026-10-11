@@ -117,7 +117,11 @@ class LiteRtLmEngine(override val spec: EngineSpec) : LlmEngine {
                 override fun onMessage(message: Message) {
                     if (cancelled) return
                     if (firstTokenNs == 0L) firstTokenNs = System.nanoTime()
-                    message.toolCalls.forEach { calls += ToolCall(it.name, it.arguments) }
+                    if (message.toolCalls.isNotEmpty()) {
+                        // The tool-call block arrives as one message; it is not text to show or speak.
+                        message.toolCalls.forEach { calls += ToolCall(it.name, it.arguments) }
+                        return
+                    }
                     val delta = message.toString()
                     if (delta.isNotEmpty()) {
                         text.append(delta)

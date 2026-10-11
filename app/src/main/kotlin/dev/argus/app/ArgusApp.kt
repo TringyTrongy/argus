@@ -6,6 +6,7 @@ import dev.argus.app.chat.Assistant
 import dev.argus.app.data.ConversationStore
 import dev.argus.app.engine.EngineHost
 import dev.argus.app.net.NetworkTracker
+import dev.argus.app.net.SearchService
 import dev.argus.app.settings.Settings
 import dev.argus.app.voice.SpeechHost
 import dev.argus.app.voice.VoiceLoop
@@ -31,7 +32,8 @@ class AppGraph(context: Context) {
     val network = NetworkTracker()
     val store = ConversationStore(File(context.filesDir, "conversations"), settings)
     val engine = EngineHost(context, settings, scope)
-    val assistant = Assistant(context, engine, store, scope)
+    val search = SearchService(context, settings, network)
+    val assistant = Assistant(context, engine, store, search, scope)
     val speech = SpeechHost(context, scope)
     val voice = VoiceLoop(context, speech, engine, assistant)
 }
