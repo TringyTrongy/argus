@@ -1,0 +1,12 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+*.iml
+.idea/
+captures/
+.cxx/
+# Large third-party binaries are fetched by scripts/fetch-deps.ps1
+third_party/maven/
+# Benchmark results pulled from the device
+bench-results/
