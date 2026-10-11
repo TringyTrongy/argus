@@ -43,7 +43,11 @@ data class ChatSpec(
     val maxOutputTokens: Int? = null,
     /** Grammar-constrain tool-call output (LiteRT-LM experimental flag). */
     val constrainedToolCalls: Boolean = false,
+    /** Earlier turns to restore, oldest first (text only), e.g. a saved conversation after a restart. */
+    val history: List<HistoryMessage> = emptyList(),
 )
+
+data class HistoryMessage(val fromUser: Boolean, val text: String)
 
 sealed interface Part {
     data class Text(val text: String) : Part

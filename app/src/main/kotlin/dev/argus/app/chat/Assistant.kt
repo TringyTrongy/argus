@@ -1,0 +1,184 @@
+package dev.argus.app.chat
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.net.Uri
+import android.util.Log
+import dev.argus.app.data.Conversation
+import dev.argus.app.data.ConversationStore
+import dev.argus.app.data.Speaker
+import dev.argus.app.data.Turn
+import dev.argus.app.data.TurnDetails
+import dev.argus.app.data.TurnStatus
+import dev.argus.app.engine.EngineHost
+import dev.argus.app.engine.EngineState
+import dev.argus.core.llm.ChatSpec
+import dev.argus.core.llm.HistoryMessage
+import dev.argus.core.llm.LlmChat
+import dev.argus.core.llm.Part
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
+import java.util.UUID
+
+/** What Argus is doing right now. The voice states (listening, speaking) arrive in Milestone 3. */
+enum class Activity { IDLE, THINKING }
+
+/**
+ * Runs one turn at a time: records the user's turn, streams Argus's reply into the store, and keeps
+ * one model conversation per stored conversation so the KV cache carries over between turns.
+ */
+class Assistant(
+    private val context: Context,
+    private val engine: EngineHost,
+    private val store: ConversationStore,
+    private val scope: CoroutineScope,
+) {
+    private val _activity = MutableStateFlow(Activity.IDLE)
+    val activity: StateFlow<Activity> = _activity.asStateFlow()
+
+    // Touched only on the engine thread.
+    private var chat: LlmChat? = null
+    private var chatFor: String? = null
+    private var chatGeneration = -1
+
+    @Volatile private var stopRequested = false
+
+    fun send(text: String, image: Uri? = null) {
+        if (_activity.value != Activity.IDLE) return
+        if (text.isBlank() && image == null) return
+        _activity.value = Activity.THINKING
+        stopRequested = false
+        scope.launch {
+            val reply = Turn(speaker = Speaker.ARGUS, text = "", status = TurnStatus.STREAMING)
+            try {
+                val imageFile = image?.let { importImage(it) }
+                val prior = store.current.value
+                store.addTurn(Turn(speaker = Speaker.USER, text = text.trim(), imagePath = imageFile?.absolutePath))
+                store.addTurn(reply)
+                val model = (engine.state.value as? EngineState.Ready)?.model ?: error("The model isn't ready yet")
+                val parts = buildList {
+                    imageFile?.let { add(Part.ImageFile(it)) }
+                    if (text.isNotBlank()) add(Part.Text(text.trim()))
+                }
+                val result = engine.run { e ->
+                    val c = chatFor(e, prior)
+                    c.send(parts) { delta -> store.updateTurn(reply.id) { it.copy(text = it.text + delta) } }
+                }
+                // After a stop the runtime's conversation state is uncertain; rebuild it from history next turn.
+                if (stopRequested) engine.run { dropChat() }
+                val s = result.stats
+                store.updateTurn(reply.id, persist = true) {
+                    it.copy(
+                        text = result.text.trim().ifEmpty { it.text.trim() },
+                        status = if (stopRequested) TurnStatus.STOPPED else TurnStatus.DONE,
+                        details = TurnDetails(model, s.wallTtftMs, s.wallFirstSentenceMs, s.wallTotalMs, s.decodeTokPerSec, s.prefillTokens),
+                    )
+                }
+            } catch (t: Throwable) {
+                if (stopRequested) {
+                    store.updateTurn(reply.id, persist = true) { it.copy(status = TurnStatus.STOPPED) }
+                } else {
+                    Log.e(TAG, "Turn failed", t)
+                    // The model conversation may be in a bad state; start a fresh one next time.
+                    engine.runCatching { run { dropChat() } }
+                    store.updateTurn(reply.id, persist = true) { it.copy(status = TurnStatus.FAILED, error = t.message ?: t::class.simpleName) }
+                }
+            } finally {
+                _activity.value = Activity.IDLE
+            }
+        }
+    }
+
+    /** Stops the reply being written. The text so far is kept. */
+    fun stop() {
+        if (_activity.value == Activity.IDLE) return
+        stopRequested = true
+        chat?.cancel()
+    }
+
+    /** Forgets the model-side conversation, e.g. after the user switches or clears conversations. */
+    fun reset() {
+        scope.launch { runCatching { engine.run { dropChat() } } }
+    }
+
+    /** Returns the model conversation for [prior], restoring its text history when needed. Engine thread only. */
+    private fun chatFor(e: dev.argus.core.llm.LlmEngine, prior: Conversation): LlmChat {
+        val current = chat
+        val reusable = current != null && chatFor == prior.id && chatGeneration == engine.generation &&
+            runCatching { current.tokenCount() }.getOrDefault(Int.MAX_VALUE) < CONTEXT_REFRESH_TOKENS
+        if (reusable) return current!!
+        dropChat()
+        val fresh = e.newChat(
+            ChatSpec(
+                systemPrompt = Prompts.system(),
+                temperature = 0.7,
+                topK = 40,
+                maxOutputTokens = MAX_OUTPUT_TOKENS,
+                history = historyOf(prior),
+            ),
+        )
+        chat = fresh
+        chatFor = prior.id
+        chatGeneration = engine.generation
+        return fresh
+    }
+
+    private fun dropChat() {
+        runCatching { chat?.close() }
+        chat = null
+        chatFor = null
+    }
+
+    /** The most recent finished turns that fit the history budget, as text (images become a note). */
+    private fun historyOf(c: Conversation): List<HistoryMessage> {
+        val usable = c.turns.filter { it.status != TurnStatus.FAILED && (it.text.isNotBlank() || it.imagePath != null) }
+        val picked = ArrayDeque<HistoryMessage>()
+        var chars = 0
+        for (t in usable.asReversed()) {
+            val text = buildString {
+                if (t.imagePath != null) append("[The user shared an image here.] ")
+                append(t.text)
+            }
+            if (chars + text.length > HISTORY_CHARS) break
+            chars += text.length
+            picked.addFirst(HistoryMessage(fromUser = t.speaker == Speaker.USER, text = text))
+        }
+        // Gemma's template expects the history to start with a user turn.
+        while (picked.isNotEmpty() && !picked.first().fromUser) picked.removeFirst()
+        return picked.toList()
+    }
+
+    /** Copies the image into app storage, scaled so its long edge is at most 1024 px. */
+    private suspend fun importImage(uri: Uri): File = withContext(Dispatchers.IO) {
+        val dir = File(context.filesDir, "images").apply { mkdirs() }
+        val out = File(dir, "${UUID.randomUUID()}.jpg")
+        val source = ImageDecoder.createSource(context.contentResolver, uri)
+        val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            val w = info.size.width
+            val h = info.size.height
+            val scale = minOf(1f, MAX_IMAGE_EDGE.toFloat() / maxOf(w, h))
+            decoder.setTargetSize(maxOf(1, (w * scale).toInt()), maxOf(1, (h * scale).toInt()))
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        }
+        FileOutputStream(out).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        bitmap.recycle()
+        out
+    }
+
+    private companion object {
+        const val TAG = "Argus"
+        const val MAX_OUTPUT_TOKENS = 512
+        const val MAX_IMAGE_EDGE = 1024
+        /** Engine context is 4096 tokens; start a fresh conversation (with trimmed history) before it fills. */
+        const val CONTEXT_REFRESH_TOKENS = 3000
+        const val HISTORY_CHARS = 6000
+    }
+}

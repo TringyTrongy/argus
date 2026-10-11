@@ -59,6 +59,7 @@ class LiteRtLmEngine(override val spec: EngineSpec) : LlmEngine {
         ExperimentalFlags.enableConversationConstrainedDecoding = chat.constrainedToolCalls
         val config = ConversationConfig(
             systemInstruction = chat.systemPrompt?.let { Contents.of(it) },
+            initialMessages = chat.history.map { if (it.fromUser) Message.user(it.text) else Message.model(it.text) },
             tools = chat.tools.map { tool(it.toOpenApi()) },
             samplerConfig = SamplerConfig(topK = chat.topK, topP = 1.0, temperature = chat.temperature),
             automaticToolCalling = false,
@@ -82,6 +83,8 @@ class LiteRtLmEngine(override val spec: EngineSpec) : LlmEngine {
     private class Chat(private val conversation: Conversation) : LlmChat {
 
         private var turns = 0
+        @Volatile private var pending: CountDownLatch? = null
+        @Volatile private var cancelled = false
 
         override fun send(parts: List<Part>, onText: (String) -> Unit): TurnResult {
             val contents = Contents.of(parts.map {
@@ -103,6 +106,8 @@ class LiteRtLmEngine(override val spec: EngineSpec) : LlmEngine {
             val text = StringBuilder()
             val calls = mutableListOf<ToolCall>()
             val done = CountDownLatch(1)
+            pending = done
+            cancelled = false
             var error: Throwable? = null
             val t0 = System.nanoTime()
             var firstTokenNs = 0L
@@ -110,6 +115,7 @@ class LiteRtLmEngine(override val spec: EngineSpec) : LlmEngine {
             var firstSentenceNs = 0L
             start(object : MessageCallback {
                 override fun onMessage(message: Message) {
+                    if (cancelled) return
                     if (firstTokenNs == 0L) firstTokenNs = System.nanoTime()
                     message.toolCalls.forEach { calls += ToolCall(it.name, it.arguments) }
                     val delta = message.toString()
@@ -130,7 +136,9 @@ class LiteRtLmEngine(override val spec: EngineSpec) : LlmEngine {
                 conversation.cancelProcess()
                 throw IllegalStateException("LLM turn timed out")
             }
-            error?.let { throw it }
+            pending = null
+            // A cancelled turn returns the text so far; whatever the runtime reports for it is moot.
+            if (!cancelled) error?.let { throw it }
             val end = System.nanoTime()
             val info = runCatching { conversation.getBenchmarkInfo() }.getOrNull()
             val firstTurn = turns++ == 0
@@ -153,7 +161,12 @@ class LiteRtLmEngine(override val spec: EngineSpec) : LlmEngine {
             )
         }
 
-        override fun cancel() = conversation.cancelProcess()
+        /** Stops the turn in flight; [send] returns with the text produced so far. */
+        override fun cancel() {
+            cancelled = true
+            conversation.cancelProcess()
+            pending?.countDown()
+        }
         override fun tokenCount(): Int = conversation.getTokenCount()
         override fun close() = conversation.close()
     }

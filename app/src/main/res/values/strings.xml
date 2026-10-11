@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Argus</string>
+
+    <!-- Service notification -->
+    <string name="channel_ready">Model in memory</string>
+    <string name="notif_ready">Ready · %1$s on this phone</string>
+    <string name="notif_loading">Warming up %1$s…</string>
+    <string name="notif_missing">No model on this phone</string>
+    <string name="notif_failed">The model couldn’t load</string>
+    <string name="notif_unloaded">Model unloaded</string>
+    <string name="notif_stop">Stop</string>
+
+    <!-- Status and captions. Instrument markings are lower case on purpose. -->
+    <string name="status_ready">on this phone · %1$s</string>
+    <string name="status_online">online · searching</string>
+    <string name="status_loading">warming up</string>
+    <string name="status_missing">no model</string>
+    <string name="status_failed">model error</string>
+    <string name="caption_ready">tap and talk</string>
+    <string name="caption_thinking">thinking</string>
+    <string name="caption_online">searching the web</string>
+    <string name="caption_loading">warming up · %1$s</string>
+    <string name="caption_missing">no model on this phone</string>
+    <string name="caption_failed">the model couldn’t load</string>
+
+    <!-- Conversation -->
+    <string name="speaker_you">you</string>
+    <string name="speaker_argus">argus</string>
+    <string name="cd_conversations">Conversations</string>
+    <string name="cd_more">More options</string>
+    <string name="cd_talk">Talk to Argus</string>
+    <string name="cd_stop">Stop</string>
+    <string name="cd_type">Type instead</string>
+    <string name="cd_add_image">Add an image</string>
+    <string name="cd_send">Send</string>
+    <string name="cd_remove_image">Remove image</string>
+    <string name="cd_back">Back</string>
+    <string name="cd_voice_field">Voice field: %1$s</string>
+    <string name="cd_shared_image">Shared image</string>
+    <string name="hint_ask">Ask Argus</string>
+    <string name="menu_new">New conversation</string>
+    <string name="menu_conversations">Conversations</string>
+    <string name="menu_settings">Settings</string>
+    <string name="menu_choose_photo">Choose a photo</string>
+    <string name="menu_take_photo">Take a photo</string>
+    <string name="mark_stopped">Stopped</string>
+    <string name="mark_interrupted">You spoke over this answer</string>
+    <string name="mark_failed">Something went wrong: %1$s</string>
+    <string name="mark_online">Used the internet</string>
+    <string name="voice_soon">Voice arrives in the next build. Type for now.</string>
+    <string name="cleared">Conversation cleared</string>
+    <string name="deleted">Conversation deleted</string>
+    <string name="undo">Undo</string>
+    <string name="saved_on_phone">Saved on this phone</string>
+    <string name="delete">Delete</string>
+
+    <!-- Empty and model states -->
+    <string name="empty_title">Ask anything</string>
+    <string name="empty_body">Argus answers on this phone. It goes online only for things that change, like news, prices and weather, and the lamp shows when it does.</string>
+    <string name="empty_try_1">“What’s a good substitute for buttermilk?”</string>
+    <string name="empty_try_2">“Explain this screenshot”</string>
+    <string name="empty_try_3">“How long do I boil an egg for a soft yolk?”</string>
+    <string name="missing_title">Argus needs its model</string>
+    <string name="missing_body">Copy a Gemma 4 model file to this folder on the phone, then check again.</string>
+    <string name="missing_files">gemma-4-E4B-it.litertlm or gemma-4-E2B-it.litertlm</string>
+    <string name="check_again">Check again</string>
+    <string name="failed_title">The model couldn’t load</string>
+
+    <!-- Details on tap -->
+    <string name="details_on_phone">On this phone</string>
+    <string name="details_sent">sent</string>
+    <string name="details_first_word">first word %1$s ms</string>
+    <string name="details_first_sentence">first sentence %1$s s</string>
+    <string name="details_total">%1$s s</string>
+    <string name="details_reading">Reading your message</string>
+    <string name="details_reading_value">%1$d tokens</string>
+    <string name="details_speed">Writing speed</string>
+    <string name="details_speed_value">%1$s tokens/s</string>
+
+    <!-- Settings -->
+    <string name="settings">Settings</string>
+    <string name="settings_conversations">Conversations</string>
+    <string name="settings_single">One running conversation</string>
+    <string name="settings_single_sub">New conversation clears it</string>
+    <string name="settings_history">Save every conversation</string>
+    <string name="settings_history_sub">Reopen them from the menu</string>
+    <string name="settings_model">Model</string>
+    <string name="settings_model_auto_sub">E4B when the phone has the memory, otherwise E2B</string>
+    <string name="settings_model_e2b_sub">Faster, lighter</string>
+    <string name="settings_model_e4b_sub">Smarter, needs more memory</string>
+</resources>

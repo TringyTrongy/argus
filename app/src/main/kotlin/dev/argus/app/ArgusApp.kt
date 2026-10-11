@@ -1,0 +1,35 @@
+package dev.argus.app
+
+import android.app.Application
+import android.content.Context
+import dev.argus.app.chat.Assistant
+import dev.argus.app.data.ConversationStore
+import dev.argus.app.engine.EngineHost
+import dev.argus.app.net.NetworkTracker
+import dev.argus.app.settings.Settings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import java.io.File
+
+class ArgusApp : Application() {
+    lateinit var graph: AppGraph
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        graph = AppGraph(this)
+    }
+}
+
+/** Process-wide singletons. The engine lives here so the service and the UI share one warm model. */
+class AppGraph(context: Context) {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val settings = Settings(context)
+    val network = NetworkTracker()
+    val store = ConversationStore(File(context.filesDir, "conversations"), settings)
+    val engine = EngineHost(context, settings, scope)
+    val assistant = Assistant(context, engine, store, scope)
+}
+
+val Context.graph: AppGraph get() = (applicationContext as ArgusApp).graph
