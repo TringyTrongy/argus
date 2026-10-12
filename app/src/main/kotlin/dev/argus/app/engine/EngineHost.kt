@@ -5,7 +5,9 @@ import android.content.Context
 import android.util.Log
 import dev.argus.app.settings.ModelChoice
 import dev.argus.app.settings.Settings
+import dev.argus.core.llm.ChatSpec
 import dev.argus.core.llm.EngineSpec
+import dev.argus.core.llm.Part
 import dev.argus.core.llm.LiteRtLmEngine
 import dev.argus.core.llm.LlmEngine
 import kotlinx.coroutines.CoroutineScope
@@ -88,6 +90,9 @@ class EngineHost(private val context: Context, private val settings: Settings, p
                     EngineSpec(modelFile = file, cacheDir = File(context.cacheDir, "litertlm"), speculativeDecoding = true),
                 )
                 val sec = e.load()
+                // The first turn on a fresh engine compiles GPU kernels (about 1.4 s on the OnePlus 15);
+                // pay for it here so the user's first question is as fast as any other.
+                runCatching { e.newChat(ChatSpec(maxOutputTokens = 1)).use { it.send(listOf(Part.Text("Hi"))) } }
                 if (_state.value != EngineState.Loading(name)) {
                     // Unloaded while loading.
                     e.close()

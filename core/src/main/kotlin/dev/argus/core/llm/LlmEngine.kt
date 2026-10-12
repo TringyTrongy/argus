@@ -45,6 +45,8 @@ data class ChatSpec(
     val constrainedToolCalls: Boolean = false,
     /** Earlier turns to restore, oldest first (text only), e.g. a saved conversation after a restart. */
     val history: List<HistoryMessage> = emptyList(),
+    /** Prefill the system prompt, tools and history when the conversation is created, not on the first send. */
+    val prefillOnCreate: Boolean = false,
 )
 
 data class HistoryMessage(val fromUser: Boolean, val text: String)

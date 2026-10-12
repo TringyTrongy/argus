@@ -74,6 +74,10 @@ class AppGraph(context: Context) {
                 }
             }
         }
+        // A loaded model gets its conversation prefilled before the user asks anything.
+        scope.launch {
+            engine.state.collect { if (it is EngineState.Ready) assistant.prepare() }
+        }
         // A finished turn is the moment to change models if the preference moved during it.
         scope.launch {
             assistant.activity.collect { if (it == Activity.IDLE && voice.state.value == VoiceState.IDLE) engine.maybeSwap() }

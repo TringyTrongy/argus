@@ -65,6 +65,7 @@ class LiteRtLmEngine(override val spec: EngineSpec) : LlmEngine {
             automaticToolCalling = false,
             maxOutputToken = chat.maxOutputTokens,
             thinkingConfig = ThinkingConfig(enableThinking = chat.thinking),
+            prefillPrefaceOnInit = chat.prefillOnCreate,
         )
         return Chat(e.createConversation(config))
     }

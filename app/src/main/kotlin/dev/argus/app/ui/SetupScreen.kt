@@ -44,6 +44,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -140,7 +143,12 @@ fun SetupScreen(vm: ConversationViewModel, onDone: () -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(onClick = onDone, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.setup_skip)) }
+            // Ink, not orange: the orange is reserved for the talk key.
+            TextButton(
+                onClick = onDone,
+                modifier = Modifier.heightIn(min = 48.dp),
+                colors = ButtonDefaults.textButtonColors(contentColor = scheme.onSurface),
+            ) { Text(stringResource(R.string.setup_skip)) }
             Button(
                 onClick = onDone,
                 enabled = mic && model,
@@ -173,15 +181,20 @@ private fun Step(
             }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(title, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurface)
-                    if (optional) Text(
-                        stringResource(R.string.setup_optional),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = scheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 6.dp),
-                    )
-                }
+                // One text, so a long title and its "optional" tag wrap together instead of squeezing the tag.
+                val tag = stringResource(R.string.setup_optional)
+                val label = MaterialTheme.typography.labelSmall
+                Text(
+                    buildAnnotatedString {
+                        append(title)
+                        if (optional) {
+                            append("  ")
+                            withStyle(SpanStyle(fontSize = label.fontSize, fontWeight = label.fontWeight, color = scheme.onSurfaceVariant)) { append(tag) }
+                        }
+                    },
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = scheme.onSurface,
+                )
                 Text(detail, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
                 progress?.let { LinearProgressIndicator(progress = { it }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) }
             }

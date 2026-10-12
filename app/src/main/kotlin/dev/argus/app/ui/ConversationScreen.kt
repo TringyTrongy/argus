@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -15,6 +16,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -91,6 +96,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -273,7 +279,15 @@ fun ConversationScreen(
                 val listeningRow = if (ui.voice == VoiceState.LISTENING && ui.partial.isNotBlank()) {
                     remember(ui.partial) { Turn(id = "listening", speaker = Speaker.USER, text = ui.partial + "\u2026") }
                 } else null
-                val reading by remember { derivedStateOf { list.canScrollForward && list.firstVisibleItemIndex > 0 } }
+                // Follow new text at the bottom until the user drags up to read; reaching the end again resumes.
+                var follow by remember { mutableStateOf(true) }
+                LaunchedEffect(list) {
+                    list.interactionSource.interactions.collect { if (it is DragInteraction.Start) follow = false }
+                }
+                LaunchedEffect(list) {
+                    snapshotFlow { list.canScrollForward }.collect { more -> if (!more) follow = true }
+                }
+                val reading = !follow
                 val compact = typing || reading
 
                 Instrument(ui, compact, vm.voiceLevel)
@@ -307,8 +321,13 @@ fun ConversationScreen(
                 // Follow the conversation as it grows, unless the user has scrolled up to read.
                 val lastText = turns.lastOrNull()?.text?.length ?: 0
                 val rows = turns.size + if (listeningRow != null) 1 else 0
-                LaunchedEffect(rows, lastText, ui.partial.length) {
-                    if (rows > 0 && !reading) list.scrollToItem(rows - 1, Int.MAX_VALUE)
+                // Also when the viewport changes, e.g. the keyboard opening.
+                val viewport = list.layoutInfo.viewportSize.height
+                LaunchedEffect(rows, lastText, ui.partial.length, viewport) {
+                    if (rows > 0 && follow) {
+                        list.scrollToItem(rows - 1)
+                        list.scrollBy(1_000_000f) // to the end of a tall last item; clamps at the bottom
+                    }
                 }
 
                 val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -437,7 +456,9 @@ private fun Instrument(ui: UiState, compact: Boolean, voiceLevel: () -> Float) {
             exit = shrinkVertically(tween(250)) + fadeOut(tween(120)),
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(top = 4.dp, bottom = 10.dp)) {
-                Grille(ui.field, label = label, level = level)
+                val roomy = ui.conversation.turns.isEmpty() || live
+                val pitch by animateDpAsState(if (roomy) 14.dp else 9.dp, tween(300), label = "grille")
+                Grille(ui.field, label = label, level = level, pitch = pitch)
                 Spacer(Modifier.height(10.dp))
                 Text(caption, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -638,7 +659,7 @@ private fun AttachedImage(uri: Uri, onRemove: () -> Unit) {
 private fun EmptyConversation(onTry: (String) -> Unit, enabled: Boolean) {
     val scheme = MaterialTheme.colorScheme
     val tries = listOf(R.string.empty_try_1, R.string.empty_try_2, R.string.empty_try_3).map { stringResource(it) }
-    Column(Modifier.fillMaxSize().padding(horizontal = 24.dp).padding(top = 28.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(top = 28.dp)) {
         Text(stringResource(R.string.empty_title), style = MaterialTheme.typography.titleMedium, color = scheme.onSurface)
         Spacer(Modifier.height(6.dp))
         Text(stringResource(R.string.empty_body), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
