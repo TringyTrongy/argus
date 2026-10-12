@@ -14,6 +14,48 @@ $deps = @(
     }
 )
 
+# Native libraries taken out of an AAR into third_party/<Dir>/jniLibs, picked up by :core.
+# moonshine-voice 0.1.5 bundles ONNX Runtime 1.23.2, whose KleidiAI SME2 kernels crash (SIGILL) on
+# CPUs with SME but not SME2, such as the Snapdragon 8 Elite Gen 5. ORT 1.28 fixes it, so the
+# official 1.28.0 runtime replaces Moonshine's copy (it talks to ORT only through the C API).
+$natives = @(
+    @{
+        Name = "onnxruntime-android 1.28.0"
+        Url = "https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.28.0/onnxruntime-android-1.28.0.aar"
+        Sha256 = "f351a0638696f54b35184290dbc001d66daae17281ad0b548d2c70347d53b8a9"
+        Dir = "onnxruntime"
+        Entry = "jni/arm64-v8a/libonnxruntime.so"
+        Verdef = @("VERS_1.28.0", "VERS_1.23.2")
+    }
+)
+
+foreach ($n in $natives) {
+    $dest = Join-Path $root "third_party\$($n.Dir)\jniLibs\arm64-v8a"
+    $so = Join-Path $dest ([IO.Path]::GetFileName($n.Entry))
+    $aar = Join-Path $root "third_party\$($n.Dir)\$([IO.Path]::GetFileName($n.Url))"
+    New-Item -ItemType Directory -Force -Path $dest | Out-Null
+    $ok = (Test-Path $aar) -and ((Get-FileHash $aar -Algorithm SHA256).Hash.ToLower() -eq $n.Sha256)
+    if (-not $ok) {
+        Write-Host "Downloading $($n.Url)"
+        Invoke-WebRequest -Uri $n.Url -OutFile $aar -UseBasicParsing
+        $hash = (Get-FileHash $aar -Algorithm SHA256).Hash.ToLower()
+        if ($hash -ne $n.Sha256) { Remove-Item $aar; throw "SHA-256 mismatch for $($n.Name) ($hash)" }
+    }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [IO.Compression.ZipFile]::OpenRead($aar)
+    try {
+        $entry = $zip.GetEntry($n.Entry)
+        if (-not $entry) { throw "$($n.Entry) not found in $($n.Name)" }
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $so, $true)
+    } finally { $zip.Dispose() }
+    if ($n.Verdef) {
+        # Rename the symbol-version definition so libmoonshine.so (linked against VERS_1.23.2) loads it.
+        & python -I (Join-Path $PSScriptRoot "patch_elf_verdef.py") $so $n.Verdef[0] $n.Verdef[1]
+        if ($LASTEXITCODE -ne 0) { throw "Patching $($n.Name) failed" }
+    }
+    Write-Host "OK $($n.Name) -> $so"
+}
+
 foreach ($d in $deps) {
     $dir = Join-Path $repo (($d.Group -replace '\.', '\') + "\" + $d.Artifact + "\" + $d.Version)
     New-Item -ItemType Directory -Force -Path $dir | Out-Null

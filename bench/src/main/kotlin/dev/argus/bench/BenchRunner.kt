@@ -158,6 +158,8 @@ class BenchRunner(
         activation: Activation = Activation.DEFAULT,
         speculative: Boolean? = mtp,
         cacheDir: File = File(context.cacheDir, "litertlm-$key"),
+        /** Engine-wide cap on visual tokens per image, fixed at init (LiteRT-LM defaults to 280). */
+        visualCap: Int? = null,
     ): LlmEngine {
         val file = modelFile(key)
         check(file.exists()) { "Missing model ${file.absolutePath}; push it with adb" }
@@ -167,6 +169,7 @@ class BenchRunner(
                 cacheDir = cacheDir,
                 activation = activation,
                 speculativeDecoding = speculative,
+                visualTokenBudget = visualCap,
                 maxNumTokens = 4096,
             ),
         )
@@ -255,6 +258,9 @@ class BenchRunner(
     private fun screenQuestions() {
         val shots = Fixtures.screens.associate { it.id to screenshot(it.id) }
         report.note("screen: sources ${shots.mapValues { it.value.name }}")
+        // The litertlm files ship vision signatures only up to 280 tokens per image (engine init refuses
+        // more), so the sweep covers the budgets that exist: 70, 140 and 280.
+        report.note("screen: visual budgets ${VISUAL_BUDGETS}; this model build caps images at 280 tokens")
         withEngine(engine()) { e, _ ->
             warmUp(e)
             try {
@@ -268,7 +274,7 @@ class BenchRunner(
                             val textParts = listOf(Part.Text("On-screen text:\n${screen.screenText}\n\nQuestion: ${q.text}"))
                             val t = ask(e, textParts)
                             report.add("screen", row(screen.id, q, "text", null, t.first, t.second, base.second))
-                            for (budget in listOf(280, 560, 1120)) {
+                            for (budget in VISUAL_BUDGETS) {
                                 setVisualBudget(budget)
                                 val img = ask(e, listOf(Part.ImageFile(shots.getValue(screen.id)), Part.Text("Question: ${q.text}")))
                                 report.add("screen", row(screen.id, q, "image", budget, img.first, img.second, base.second))
@@ -564,5 +570,6 @@ class BenchRunner(
 
     private companion object {
         val SUITES = listOf("cold", "llm", "screen", "voice", "tools", "tamil", "soak")
+        val VISUAL_BUDGETS = listOf(70, 140, 280)
     }
 }

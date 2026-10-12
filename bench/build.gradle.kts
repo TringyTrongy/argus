@@ -23,6 +23,12 @@ android {
         }
     }
 
+    packaging {
+        // :core's ONNX Runtime 1.28.0 must win over the 1.23.2 copy inside moonshine-voice;
+        // project libraries are merged ahead of external ones, so "first" is :core's.
+        jniLibs.pickFirsts += "lib/arm64-v8a/libonnxruntime.so"
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

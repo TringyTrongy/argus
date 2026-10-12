@@ -8,5 +8,6 @@ captures/
 .cxx/
 # Large third-party binaries are fetched by scripts/fetch-deps.ps1
 third_party/maven/
+third_party/onnxruntime/
 # Benchmark results pulled from the device
 bench-results/

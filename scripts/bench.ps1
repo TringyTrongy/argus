@@ -15,7 +15,9 @@ param(
     [switch]$SkipPush,
     [int]$TimeoutMinutes = 180
 )
-$ErrorActionPreference = "Stop"
+# "Continue", not "Stop": adb writes progress to stderr, which PowerShell 5.1 would turn into a
+# terminating error. Native calls are checked through $LASTEXITCODE instead.
+$ErrorActionPreference = "Continue"
 $root = Split-Path -Parent $PSScriptRoot
 $pkg = "dev.argus.bench"
 $remote = "/sdcard/Android/data/$pkg/files"
@@ -33,13 +35,20 @@ if (-not $SkipInstall) {
     if ($LASTEXITCODE -ne 0) { throw "Install failed" }
 }
 
+# Directories adb creates inside Android/data/<app> belong to the shell user (mode 2770), and the app
+# can't open them. Open up what was pushed; the app's own folder still keeps other apps out.
+function Open-Pushed([string]$base) {
+    & adb shell "cd '$base' 2>/dev/null && for d in models speech; do [ -e `$d ] && find `$d -type d -exec chmod 2777 {} + && find `$d -type f -exec chmod 0666 {} +; done; true"
+}
+
 function Push-IfMissing([string]$local, [string]$dest) {
     $size = (Get-Item $local).Length
     $remoteSize = (& adb shell "stat -c %s '$dest' 2>/dev/null") -as [long]
     if ($remoteSize -ne $size) {
         Write-Host "push $local -> $dest"
         & adb shell "mkdir -p '$(Split-Path $dest -Parent | ForEach-Object { $_ -replace '\\','/' })'"
-        & adb push $local $dest | Out-Host
+        & adb push $local $dest 2>&1 | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "adb push failed: $local" }
     }
 }
 
@@ -62,6 +71,7 @@ if (-not $SkipPush) {
 }
 
 # Fresh process (cold-start numbers depend on it), screen on, keyguard dismissed if there is no secure lock.
+Open-Pushed $remote
 & adb shell "am force-stop $pkg"
 & adb shell "input keyevent KEYCODE_WAKEUP"
 & adb shell "wm dismiss-keyguard"

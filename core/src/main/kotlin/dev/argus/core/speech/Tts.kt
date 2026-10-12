@@ -38,6 +38,15 @@ interface SpeechSynth : AutoCloseable {
 }
 
 /**
+ * The audio callback handed to sherpa-onnx. Its native code calls it through JNI as
+ * invoke([F)Ljava/lang/Integer;, a method only a real class has: Kotlin 2 compiles lambdas to
+ * synthetic classes that expose just the erased invoke(Object), and the call aborts the process.
+ */
+private class SampleCallback(private val body: (FloatArray) -> Int) : (FloatArray) -> Int {
+    override fun invoke(samples: FloatArray): Int = body(samples)
+}
+
+/**
  * sherpa-onnx offline TTS: Kokoro, Pocket TTS or Supertonic, from a model directory.
  * [pocketSteps] is Pocket's flow-matching steps per frame (sherpa's own example uses 2).
  */
@@ -111,7 +120,7 @@ class SherpaTts(
         val t0 = System.nanoTime()
         var first = 0L
         var samples = 0L
-        val callback: (FloatArray) -> Int = { chunk ->
+        val callback = SampleCallback { chunk ->
             if (first == 0L) first = System.nanoTime()
             samples += chunk.size
             onAudio(chunk, rate)

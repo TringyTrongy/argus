@@ -15,6 +15,11 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
+    // ONNX Runtime 1.28.0 for Moonshine, replacing the 1.23.2 it bundles (scripts/fetch-deps.ps1 explains).
+    sourceSets {
+        getByName("main") { jniLibs.directories.add("../third_party/onnxruntime/jniLibs") }
+    }
 }
 
 dependencies {

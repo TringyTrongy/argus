@@ -10,7 +10,9 @@ param(
     [ValidateSet("e2b", "e4b", "both")][string]$Model = "e2b",
     [string]$ModelsDir = "C:\Users\viswe\Android\models"
 )
-$ErrorActionPreference = "Stop"
+# "Continue", not "Stop": adb writes progress to stderr, which PowerShell 5.1 would turn into a
+# terminating error. Native calls are checked through $LASTEXITCODE instead.
+$ErrorActionPreference = "Continue"
 $pkg = "dev.argus.app"
 $remote = "/sdcard/Android/data/$pkg/files"
 $bench = "/sdcard/Android/data/dev.argus.bench/files"
@@ -18,13 +20,20 @@ $bench = "/sdcard/Android/data/dev.argus.bench/files"
 $devices = (& adb devices) | Select-String "\tdevice$"
 if (-not $devices) { throw "No adb device. Connect the phone with USB debugging enabled." }
 
+# Directories adb creates inside Android/data/<app> belong to the shell user (mode 2770), and the app
+# can't open them. Open up what was pushed; the app's own folder still keeps other apps out.
+function Open-Pushed([string]$base) {
+    & adb shell "cd '$base' 2>/dev/null && for d in models speech; do [ -e `$d ] && find `$d -type d -exec chmod 2777 {} + && find `$d -type f -exec chmod 0666 {} +; done; true"
+}
+
 function Push-IfMissing([string]$local, [string]$dest) {
     $size = (Get-Item $local).Length
     $remoteSize = (& adb shell "stat -c %s '$dest' 2>/dev/null") -as [long]
     if ($remoteSize -ne $size) {
         Write-Host "push $local"
         & adb shell "mkdir -p '$(($dest -replace '/[^/]+$',''))'"
-        & adb push $local $dest | Out-Host
+        & adb push $local $dest 2>&1 | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "adb push failed: $local" }
     } else {
         Write-Host "ok   $dest"
     }
@@ -76,4 +85,5 @@ if ($have -ge 2) {
     }
 }
 
+Open-Pushed $remote
 Write-Host "Done. Open Argus; the notification shows when the model is ready."
