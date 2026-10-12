@@ -84,6 +84,8 @@ class VoiceLoop(
     private var bargeMiss = 0
     private var speakStartNs = 0L
     @Volatile private var replyId: String? = null
+    /** When listening last ended on its own, for telling a late "I'm done" tap from a stop. */
+    @Volatile private var endpointNs = 0L
     private var speechEndNs = 0L
     private var heardMs: Double? = null
 
@@ -100,6 +102,9 @@ class VoiceLoop(
             VoiceState.IDLE -> start(quiet = false)
             VoiceState.LISTENING -> endRequested = true
             VoiceState.THINKING, VoiceState.SPEAKING -> {
+                // People tap to say they're done; if Argus stopped listening on its own a moment
+                // earlier, that tap lands here and must not throw the question away.
+                if (_state.value == VoiceState.THINKING && System.nanoTime() - endpointNs < TAP_GRACE_MS * 1_000_000) return
                 out?.stop()
                 assistant.stop()
                 endSession()
@@ -142,6 +147,7 @@ class VoiceLoop(
             endSession()
             return
         }
+        speech.warmUp()
         preRoll.clear()
         beginListening(preRoll = emptyList())
         worker = Thread({ loop(mine) }, "argus-voice").apply { start() }
@@ -220,6 +226,7 @@ class VoiceLoop(
     }
 
     private fun finishUtterance() {
+        endpointNs = if (endRequested) 0L else System.nanoTime()
         speechEndNs = System.nanoTime() - silenceMs * 1_000_000L
         val text = stream?.finish().orEmpty()
         stream?.close()
@@ -238,26 +245,32 @@ class VoiceLoop(
         replyId = null
         val endNs = speechEndNs
         val heard = heardMs
-        var spoken: Double? = null
+        var firstTextMs: Double? = null
         val speaker = SpeechOut(
             speech.tts, speech.ttsRate, route.attributes,
             onFirstAudio = {
-                spoken = (System.nanoTime() - endNs) / 1e6
+                val spoken = (System.nanoTime() - endNs) / 1e6
                 speakStartNs = System.nanoTime()
                 if (sessionOpen) _state.value = VoiceState.SPEAKING
+                replyId?.let { id -> assistant.annotate(id) { it.copy(spokenMs = spoken) } }
+                Log.i(TAG, "Voice turn: heard %.0f ms, first text to speak %s ms, first audio %.0f ms after speech end"
+                    .format(heard ?: 0.0, firstTextMs?.let { "%.0f".format(it) } ?: "-", spoken))
             },
-            onFinished = {
-                replyId?.let { id -> assistant.annotate(id) { it.copy(heardMs = heard, spokenMs = spoken) } }
-                endSession()
-            },
+            onFinished = { endSession() },
         )
         out = speaker
-        val chunker = SpeechChunker { speaker.say(it) }
+        val chunker = SpeechChunker {
+            if (firstTextMs == null) firstTextMs = (System.nanoTime() - endNs) / 1e6
+            speaker.say(it)
+        }
         assistant.send(
             text,
             screen = screenContext?.invoke(),
             hooks = Assistant.Hooks(
-                onReplyCreated = { replyId = it },
+                onReplyCreated = { id ->
+                    replyId = id
+                    assistant.annotate(id) { it.copy(heardMs = heard) }
+                },
                 onDelta = chunker::add,
                 onFiller = { speaker.say(SpeechChunker.Chunk(it, 0, 0)) },
                 onComplete = { ok ->
@@ -306,6 +319,7 @@ class VoiceLoop(
         const val FRAME_MS = 32
         const val PRE_ROLL_FRAMES = 16 // about half a second
         const val BARGE_IN_MS = 200
+        const val TAP_GRACE_MS = 1500L
         const val NO_SPEECH_MS = 7000L
         const val WAKE_NO_SPEECH_MS = 3000L
         const val MAX_UTTERANCE_MS = 30_000L

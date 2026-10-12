@@ -154,13 +154,19 @@ class EngineHost(private val context: Context, private val settings: Settings, p
         return when (settings.model.value) {
             ModelChoice.E2B -> e2b
             ModelChoice.E4B -> e4b
-            ModelChoice.AUTO -> when {
-                e4b == null -> e2b
-                e2b == null -> e4b
-                preferLight || memory().totalMem < 12e9 -> e2b
+            ModelChoice.AUTO -> {
+                if (e4b == null || e2b == null) return e4b ?: e2b
+                val mem = memory()
                 // Room for E4B means its file plus working memory, counting what the loaded model already holds.
-                memory().availMem + (loadedFile?.length() ?: 0L) < e4b.length() + HEADROOM_BYTES -> e2b
-                else -> e4b
+                val room = mem.availMem + (loadedFile?.length() ?: 0L)
+                val why = when {
+                    preferLight -> "the phone is warm or short of memory"
+                    mem.totalMem < 12e9 -> "the phone has under 12 GB of RAM"
+                    room < e4b.length() + HEADROOM_BYTES -> "only %.1f GB is free".format(room / 1e9)
+                    else -> null
+                }
+                if (why != null && loadedFile != e2b) Log.i(TAG, "Choosing E2B: $why")
+                if (why != null) e2b else e4b
             }
         }
     }

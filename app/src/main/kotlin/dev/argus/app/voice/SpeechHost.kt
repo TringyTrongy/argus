@@ -113,6 +113,16 @@ class SpeechHost(private val context: Context, private val scope: CoroutineScope
         }
     }
 
+    /**
+     * Wakes Android's TTS engine while the user is still talking. It runs in another process that
+     * goes cold when idle: on the OnePlus 15 the first answer after half an hour idle reached the
+     * speaker 2.9 s after the user stopped, against 1.1 s when warm. Bundled voices stay warm.
+     */
+    fun warmUp() {
+        val system = (if (_state.value is SpeechState.Ready) tts else null) as? SystemTts ?: return
+        scope.launch(thread) { runCatching { system.synthesize("Okay.") } }
+    }
+
     /** Android's TTS with an installed offline voice, else bundled Pocket, else null. */
     private fun loadVoice(): SpeechSynth? {
         val locale = Locale.getDefault().takeIf { it.language == "en" } ?: Locale.US

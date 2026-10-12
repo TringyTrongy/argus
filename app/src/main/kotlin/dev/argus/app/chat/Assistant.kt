@@ -63,6 +63,9 @@ class Assistant(
     /** Set by [interrupt]: how much of the reply was spoken before the user cut in. */
     @Volatile private var interruptedAt: Int? = null
 
+    /** Voice timings for replies whose details aren't written yet. Guarded by itself. */
+    private val notes = HashMap<String, (TurnDetails) -> TurnDetails>()
+
     /** Callbacks for a spoken turn: the voice loop speaks the reply as it streams. */
     class Hooks(
         val onReplyCreated: (replyId: String) -> Unit = {},
@@ -169,6 +172,7 @@ class Assistant(
                 // After a stop the runtime's conversation state is uncertain; rebuild it from history next turn.
                 if (stopRequested || cut != null) engine.run { dropChat() }
                 val s = result.stats
+                val note = synchronized(notes) { notes.remove(reply.id) } ?: { d -> d }
                 store.updateTurn(reply.id, persist = true) {
                     it.copy(
                         text = it.text.trim().ifEmpty { result.text.trim() },
@@ -178,9 +182,11 @@ class Assistant(
                             else -> TurnStatus.DONE
                         },
                         spokenChars = cut,
-                        details = TurnDetails(
-                            model, first.stats.wallTtftMs, s.wallFirstSentenceMs, s.wallTotalMs, s.decodeTokPerSec, first.stats.prefillTokens,
-                            usedInternet = searches > 0, searches = searches, offline = offline && searches == 0,
+                        details = note(
+                            TurnDetails(
+                                model, first.stats.wallTtftMs, s.wallFirstSentenceMs, s.wallTotalMs, s.decodeTokPerSec, first.stats.prefillTokens,
+                                usedInternet = searches > 0, searches = searches, offline = offline && searches == 0,
+                            ),
                         ),
                     )
                 }
@@ -198,6 +204,7 @@ class Assistant(
                     store.updateTurn(reply.id, persist = true) { it.copy(status = TurnStatus.FAILED, error = t.message ?: t::class.simpleName) }
                 }
             } finally {
+                synchronized(notes) { notes.remove(reply.id) }
                 _activity.value = Activity.IDLE
                 hooks?.onComplete?.invoke(ok)
             }
@@ -228,8 +235,15 @@ class Assistant(
         }
     }
 
-    /** Adds voice timings to a finished reply. */
+    /** Adds voice timings to a reply, now or, if it is still being written, when it finishes. */
     fun annotate(replyId: String, change: (TurnDetails) -> TurnDetails) {
+        synchronized(notes) {
+            if (store.current.value.turns.find { it.id == replyId }?.details == null) {
+                val earlier = notes[replyId]
+                notes[replyId] = if (earlier == null) change else { d -> change(earlier(d)) }
+                return
+            }
+        }
         store.updateTurn(replyId, persist = true) { t -> t.details?.let { t.copy(details = change(it)) } ?: t }
     }
 

@@ -210,6 +210,8 @@ class SystemTts(
         return engine.voices.orEmpty().any { it.locale.language == locale.language && !it.isNetworkConnectionRequired }
     }
 
+    // One at a time: each call installs its own progress listener on the shared engine.
+    @Synchronized
     override fun synthesize(text: String, onAudio: (FloatArray, Int) -> Unit): TtsStats {
         val engine = checkNotNull(tts) { "TTS not loaded" }
         val out = File.createTempFile("argus-tts", ".wav", context.cacheDir)

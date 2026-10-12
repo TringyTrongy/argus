@@ -147,7 +147,8 @@ class LiteRtLmEngine(override val spec: EngineSpec) : LlmEngine {
             // A cancelled turn returns the text so far; whatever the runtime reports for it is moot.
             if (!cancelled) error?.let { throw it }
             val end = System.nanoTime()
-            val info = runCatching { conversation.getBenchmarkInfo() }.getOrNull()
+            // After a cancel the runtime still reports the previous turn's numbers.
+            val info = if (cancelled) null else runCatching { conversation.getBenchmarkInfo() }.getOrNull()
             val firstTurn = turns++ == 0
             fun ms(ns: Long) = if (ns == 0L) null else (ns - t0) / 1e6
             return TurnResult(
