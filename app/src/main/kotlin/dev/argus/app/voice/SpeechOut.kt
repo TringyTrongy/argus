@@ -61,6 +61,7 @@ class SpeechOut(
     fun stop(): Int {
         val spoken = spokenChars()
         stopped = true
+        tts.cancel()
         queue.clear()
         queue.put(End)
         runCatching {

@@ -35,6 +35,8 @@ interface SpeechSynth : AutoCloseable {
     fun load(): Double
     /** Synthesises [text]; [onAudio] receives chunks as they are produced. Blocking. */
     fun synthesize(text: String, onAudio: (FloatArray, Int) -> Unit = { _, _ -> }): TtsStats
+    /** Ends the synthesis in progress early, e.g. when the user cuts in. Any thread. */
+    fun cancel() {}
 }
 
 /**
@@ -116,8 +118,17 @@ class SherpaTts(
         return (System.nanoTime() - t0) / 1e9
     }
 
+    @Volatile private var cancelled = false
+
+    override fun cancel() {
+        cancelled = true
+    }
+
+    // One at a time: the native engine is shared, and a reply cut off by the user may still be in here.
+    @Synchronized
     override fun synthesize(text: String, onAudio: (FloatArray, Int) -> Unit): TtsStats {
         val engine = checkNotNull(tts) { "TTS not loaded" }
+        cancelled = false
         val rate = engine.sampleRate()
         val t0 = System.nanoTime()
         var first = 0L
@@ -126,7 +137,7 @@ class SherpaTts(
             if (first == 0L) first = System.nanoTime()
             samples += chunk.size
             onAudio(chunk, rate)
-            1 // keep going
+            if (cancelled) 0 else 1 // 0 stops generation
         }
         val ref = reference
         val audio = if (ref != null) {
@@ -258,6 +269,7 @@ class SystemTts(
                 if (stream) onAudio(toFloats(audio, format), rate)
             }
             override fun onDone(utteranceId: String?) = done.countDown()
+            override fun onStop(utteranceId: String?, interrupted: Boolean) = done.countDown()
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) = done.countDown()
             override fun onError(utteranceId: String?, errorCode: Int) = done.countDown()
@@ -279,6 +291,10 @@ class SystemTts(
         val bytesPerSample = if (format == android.media.AudioFormat.ENCODING_PCM_FLOAT) 4.0 else 2.0
         val seconds = pcm?.seconds ?: (bytes / bytesPerSample / rate)
         return TtsStats(((if (first == 0L) end else first) - t0) / 1e6, (end - t0) / 1e6, seconds, first != 0L)
+    }
+
+    override fun cancel() {
+        tts?.stop()
     }
 
     override fun close() {

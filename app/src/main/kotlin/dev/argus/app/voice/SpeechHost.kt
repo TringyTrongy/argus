@@ -64,6 +64,9 @@ class SpeechHost(private val context: Context, private val settings: Settings, p
     /** The voice's output sample rate, learned from its first synthesis. */
     @Volatile var ttsRate = 24000
         private set
+    /** How the voice's replies are cut: Android's voices start in ~0.1 s, the bundled ones need a short first piece. */
+    val firstWords: Int get() = if (tts is SystemTts) 0 else 5
+
     /** Which voice is speaking, for logs and settings. */
     @Volatile var voiceLabel: String = ""
         private set
@@ -239,7 +242,7 @@ class SpeechHost(private val context: Context, private val settings: Settings, p
         try {
             val out = SpeechOut(tts, ttsRate, route.attributes, onFirstAudio = { first = (System.nanoTime() - t0) / 1e6 }, onFinished = { done.countDown() })
             // Chunked like a reply, so the time to first sound is what a reply would get.
-            SpeechChunker { out.say(it) }.apply { add(SAMPLE); finish() }
+            SpeechChunker(firstWords) { out.say(it) }.apply { add(SAMPLE); finish() }
             out.endOfText()
             done.await(20, TimeUnit.SECONDS)
         } finally {

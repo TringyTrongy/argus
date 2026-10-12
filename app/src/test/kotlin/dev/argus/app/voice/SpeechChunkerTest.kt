@@ -5,9 +5,9 @@ import org.junit.Test
 
 class SpeechChunkerTest {
 
-    private fun chunks(reply: String, step: Int = 3): List<SpeechChunker.Chunk> {
+    private fun chunks(reply: String, step: Int = 3, firstWords: Int = 0): List<SpeechChunker.Chunk> {
         val out = mutableListOf<SpeechChunker.Chunk>()
-        val c = SpeechChunker { out += it }
+        val c = SpeechChunker(firstWords) { out += it }
         reply.chunked(step).forEach(c::add)
         c.finish()
         return out
@@ -50,5 +50,15 @@ class SpeechChunkerTest {
         val got = chunks(words, step = 5)
         assert(got.size >= 2) { "expected a cut, got $got" }
         assertEquals(words, got.joinToString(" ") { it.text })
+    }
+
+    @Test fun `a slow voice gets a short first piece, then whole sentences`() {
+        val got = chunks("A heat pump moves heat from outside to inside. It is efficient.", firstWords = 5)
+        assertEquals(listOf("A heat pump moves heat", "from outside to inside.", "It is efficient."), got.map { it.text })
+    }
+
+    @Test fun `a short first sentence is not cut for a slow voice`() {
+        val got = chunks("Paris, of course. It is the capital.", firstWords = 5)
+        assertEquals(listOf("Paris, of course.", "It is the capital."), got.map { it.text })
     }
 }

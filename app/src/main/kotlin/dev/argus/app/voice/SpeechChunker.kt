@@ -5,7 +5,15 @@ package dev.argus.app.voice
  * the very first piece also a clause of six or more words, so Argus starts talking sooner.
  * Offsets index into the reply with its leading whitespace dropped, which is how it is stored.
  */
-class SpeechChunker(private val emit: (Chunk) -> Unit) {
+class SpeechChunker(
+    /**
+     * For voices that take a while per piece (the bundled sherpa ones), cut the very first piece
+     * after this many words even mid-sentence, so the first sound comes sooner; 0 = only at
+     * punctuation. On the phone Pocket needed ~1.6 s for a whole first sentence.
+     */
+    private val firstWords: Int = 0,
+    private val emit: (Chunk) -> Unit,
+) {
 
     data class Chunk(val text: String, val start: Int, val end: Int)
 
@@ -35,7 +43,14 @@ class SpeechChunker(private val emit: (Chunk) -> Unit) {
     }
 
     private fun boundary(rest: String): Int? {
-        SENTENCE.find(rest)?.let { return it.range.first + it.value.trimEnd().length }
+        val sentence = SENTENCE.find(rest)?.let { it.range.first + it.value.trimEnd().length }
+        if (first && firstWords > 0) {
+            // The end of the firstWords-th word, once the word after it has started (so it is complete).
+            val ends = WORD.findAll(rest).map { it.range.last + 1 }.toList()
+            val cut = if (ends.size > firstWords) ends[firstWords - 1] else null
+            if (cut != null && (sentence == null || cut < sentence)) return cut
+        }
+        sentence?.let { return it }
         if (first) {
             CLAUSE.findAll(rest).firstOrNull { words(rest.substring(0, it.range.first)) >= 6 }?.let { return it.range.first + 1 }
         }
@@ -56,6 +71,7 @@ class SpeechChunker(private val emit: (Chunk) -> Unit) {
         val SENTENCE = Regex("""[.!?]["')\]”’]*\s""")
         val CLAUSE = Regex("""[,;:]\s""")
         val WS = Regex("""\s+""")
+        val WORD = Regex("""\S+""")
         val MARKDOWN = Regex("""[*_#`>|]+|^\s*[-•]\s+""", RegexOption.MULTILINE)
 
         /** What the synthesiser should read: no markdown symbols, single spaces. */

@@ -63,6 +63,9 @@ class Assistant(
     /** Set by [interrupt]: how much of the reply was spoken before the user cut in. */
     @Volatile private var interruptedAt: Int? = null
 
+    /** Told to the model with the next question after the user cut off a reply it had finished writing. */
+    @Volatile private var cutNote: String? = null
+
     /** Voice timings for replies whose details aren't written yet. Guarded by itself. */
     private val notes = HashMap<String, (TurnDetails) -> TurnDetails>()
 
@@ -143,7 +146,7 @@ class Assistant(
                                 "Text on the screen:\n$screenText\n\nQuestion: $question"
                         else -> question
                     }
-                    val full = listOfNotNull(preface, body.ifEmpty { null }).joinToString("\n\n")
+                    val full = listOfNotNull(cutNote.also { cutNote = null }, preface, body.ifEmpty { null }).joinToString("\n\n")
                     if (full.isNotEmpty()) add(Part.Text(full))
                 }
                 val onText: (String) -> Unit = { delta ->
@@ -233,11 +236,15 @@ class Assistant(
             interruptedAt = spokenChars
             chat?.cancel()
         } else {
+            var heard: String? = null
             store.updateTurn(replyId, persist = true) {
-                if (it.status == TurnStatus.DONE) it.copy(status = TurnStatus.INTERRUPTED, spokenChars = spokenChars) else it
+                if (it.status != TurnStatus.DONE) return@updateTurn it
+                heard = it.text.take(spokenChars)
+                it.copy(status = TurnStatus.INTERRUPTED, spokenChars = spokenChars)
             }
-            // The model heard the whole reply in its context; rebuild from history so it only "said" what was spoken.
-            reset()
+            // The model has the whole reply in its context. Rebuilding it from history so it only "said" what
+            // was spoken cost seconds on a long conversation; telling it where it was cut costs a few tokens.
+            heard?.let { cutNote = "(The user cut you off. They heard only: \"${it.trim()}\")" }
         }
     }
 

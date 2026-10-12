@@ -296,7 +296,7 @@ class VoiceLoop(
             onFinished = { endSession() },
         )
         out = speaker
-        val chunker = SpeechChunker {
+        val chunker = SpeechChunker(firstWords = speech.firstWords) {
             if (firstTextMs == null) firstTextMs = (System.nanoTime() - endNs) / 1e6
             speaker.say(it)
         }
