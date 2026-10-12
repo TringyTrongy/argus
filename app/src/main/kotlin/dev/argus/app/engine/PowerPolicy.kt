@@ -20,6 +20,8 @@ data class PowerState(
     /** Too hot: no always-on listening, and the model should not run long turns. */
     val hot: Boolean get() = thermalStatus >= PowerManager.THERMAL_STATUS_SEVERE
     val warm: Boolean get() = thermalStatus >= PowerManager.THERMAL_STATUS_MODERATE
+    /** So hot the model should not run at all. */
+    val critical: Boolean get() = thermalStatus >= PowerManager.THERMAL_STATUS_CRITICAL
     val batteryLow: Boolean get() = !charging && batteryPct in 0..15
 
     /** "Hey Argus" listens all the time, so it pauses when the phone is hot, saving power or nearly flat. */

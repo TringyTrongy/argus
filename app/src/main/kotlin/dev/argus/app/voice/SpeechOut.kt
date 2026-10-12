@@ -4,7 +4,8 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.util.Log
-import dev.argus.core.speech.SherpaTts
+import dev.argus.core.audio.Pcm
+import dev.argus.core.speech.SpeechSynth
 import java.util.concurrent.LinkedBlockingQueue
 import kotlin.math.sqrt
 
@@ -13,7 +14,9 @@ import kotlin.math.sqrt
  * of the reply has actually been heard, so a barge-in can mark the answer at the right word.
  */
 class SpeechOut(
-    private val tts: SherpaTts,
+    private val tts: SpeechSynth,
+    /** The voice's output rate; chunks at another rate are resampled to it. */
+    private val rate: Int,
     attributes: AudioAttributes,
     private val onFirstAudio: () -> Unit,
     private val onFinished: () -> Unit,
@@ -29,7 +32,6 @@ class SpeechOut(
         val envelope = ArrayList<Float>()
     }
 
-    private val rate = tts.sampleRate
     private val queue = LinkedBlockingQueue<Item>()
     private val segments = mutableListOf<Segment>()
     @Volatile private var stopped = false
@@ -115,8 +117,9 @@ class SpeechOut(
     private fun speak(chunk: SpeechChunker.Chunk) {
         if (stopped) return
         val seg = Segment(chunk.start, chunk.end, written)
-        tts.synthesize(chunk.text) { samples, _ ->
+        tts.synthesize(chunk.text) { raw, rawRate ->
             if (stopped) return@synthesize
+            val samples = if (rawRate == rate) raw else Pcm(raw, rawRate).resampled(rate).samples
             // Loudness per 20 ms window, for the grille.
             val w = ENVELOPE_FRAMES(rate).toInt()
             val env = ArrayList<Float>()

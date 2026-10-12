@@ -4,6 +4,9 @@ import android.content.Context
 import android.util.Log
 import dev.argus.core.speech.MoonshineAsr
 import dev.argus.core.speech.SherpaTts
+import dev.argus.core.speech.SpeechSynth
+import dev.argus.core.speech.SystemTts
+import java.util.Locale
 import dev.argus.core.speech.SileroVad
 import dev.argus.app.net.NetworkTracker
 import kotlinx.coroutines.CoroutineScope
@@ -27,8 +30,11 @@ sealed interface SpeechState {
 }
 
 /**
- * Loads and keeps the speech models: Silero VAD, Moonshine Small (streaming ASR) and Kokoro TTS.
- * They live in the app's external files dir under speech/ and are pushed with adb during development.
+ * Loads and keeps the speech models: Silero VAD, Moonshine Small (streaming ASR) and the voice.
+ * The voice is Android's own TTS when an offline voice is installed (first audio ~50 ms on the
+ * OnePlus 15), otherwise the bundled sherpa Pocket voice (~0.3 s); Kokoro measured slower than real
+ * time there (research/bench-2026-10-12.md). Model files live under speech/ and are pushed with adb
+ * during development.
  */
 class SpeechHost(private val context: Context, private val scope: CoroutineScope) {
 
@@ -39,14 +45,20 @@ class SpeechHost(private val context: Context, private val scope: CoroutineScope
 
     val dir: File get() = File(context.getExternalFilesDir(null), "speech")
     private val vadFile get() = File(dir, "silero_vad.onnx")
-    private val kokoroDir get() = File(dir, KOKORO)
+    private val pocketDir get() = File(dir, POCKET)
     private val moonshineDir get() = File(dir, "moonshine/${MoonshineAsr.Size.SMALL.label}")
 
     lateinit var vad: SileroVad
         private set
     lateinit var asr: MoonshineAsr
         private set
-    lateinit var tts: SherpaTts
+    lateinit var tts: SpeechSynth
+        private set
+    /** The voice's output sample rate, learned from its first synthesis. */
+    @Volatile var ttsRate = 24000
+        private set
+    /** Which voice is speaking, for logs and settings. */
+    @Volatile var voiceLabel: String = ""
         private set
 
     /**
@@ -70,7 +82,6 @@ class SpeechHost(private val context: Context, private val scope: CoroutineScope
         val asrCandidate = MoonshineAsr(MoonshineAsr.Size.SMALL, moonshineDir)
         val missing = buildList {
             if (!vadFile.exists()) add("silero_vad.onnx")
-            if (!File(kokoroDir, "model.int8.onnx").exists()) add("$KOKORO/")
             if (!asrCandidate.isModelPresent()) add("moonshine/${MoonshineAsr.Size.SMALL.label}/")
         }
         if (missing.isNotEmpty()) {
@@ -85,9 +96,15 @@ class SpeechHost(private val context: Context, private val scope: CoroutineScope
                 vad = SileroVad(vadFile)
                 asrCandidate.load()
                 asr = asrCandidate
-                tts = SherpaTts(SherpaTts.Kind.KOKORO, kokoroDir, speakerId = KOKORO_VOICE).also { it.load() }
-                tts.synthesize("Ready.") // the first call allocates; pay for it now
-                Log.i(TAG, "Speech models loaded in ${"%.1f".format((System.nanoTime() - t0) / 1e9)} s")
+                val voice = loadVoice()
+                if (voice == null) {
+                    _state.value = SpeechState.Missing(dir.absolutePath, listOf("$POCKET/ (no offline system voice is installed)"))
+                    return@launch
+                }
+                tts = voice
+                // The first call allocates; pay for it now, and learn the output rate.
+                tts.synthesize("Ready.") { _, rate -> ttsRate = rate }
+                Log.i(TAG, "Speech ready in ${"%.1f".format((System.nanoTime() - t0) / 1e9)} s; voice $voiceLabel at $ttsRate Hz")
                 _state.value = SpeechState.Ready
             } catch (t: Throwable) {
                 Log.e(TAG, "Speech models failed to load", t)
@@ -96,10 +113,23 @@ class SpeechHost(private val context: Context, private val scope: CoroutineScope
         }
     }
 
+    /** Android's TTS with an installed offline voice, else bundled Pocket, else null. */
+    private fun loadVoice(): SpeechSynth? {
+        val locale = Locale.getDefault().takeIf { it.language == "en" } ?: Locale.US
+        val system = SystemTts(context, locale, stream = true)
+        val ok = runCatching { system.load(); system.useOfflineVoice() }.getOrDefault(false)
+        if (ok) {
+            voiceLabel = "Android TTS (${system.voiceName})"
+            return system
+        }
+        system.close()
+        if (!File(pocketDir, "lm_main.int8.onnx").exists()) return null
+        voiceLabel = "Pocket (bundled)"
+        return SherpaTts(SherpaTts.Kind.POCKET, pocketDir).also { it.load() }
+    }
+
     companion object {
-        const val KOKORO = "kokoro-int8-multi-lang-v1_0"
-        /** af_heart. */
-        const val KOKORO_VOICE = 3
+        const val POCKET = "sherpa-onnx-pocket-tts-int8-2026-01-26"
         private const val TAG = "Argus"
     }
 }

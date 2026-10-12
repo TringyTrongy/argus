@@ -52,14 +52,15 @@ foreach ($g in $gemma) { Push-IfMissing "$ModelsDir\$g" "$remote/models/$g" }
 
 $speech = "$ModelsDir\speech"
 Push-IfMissing "$speech\silero_vad.onnx" "$remote/speech/silero_vad.onnx"
-$kokoro = "kokoro-int8-multi-lang-v1_0"
-$count = (& adb shell "ls '$remote/speech/$kokoro' 2>/dev/null | wc -l") -as [int]
+# Fallback voice when Android has no offline TTS voice installed (Kokoro measured too slow on the OnePlus 15).
+$voice = "sherpa-onnx-pocket-tts-int8-2026-01-26"
+$count = (& adb shell "ls '$remote/speech/$voice' 2>/dev/null | wc -l") -as [int]
 if ($count -lt 3) {
-    Write-Host "push $kokoro"
+    Write-Host "push $voice"
     & adb shell "mkdir -p '$remote/speech'"
-    & adb push "$speech\$kokoro" "$remote/speech/" | Out-Host
+    & adb push "$speech\$voice" "$remote/speech/" | Out-Host
 } else {
-    Write-Host "ok   $remote/speech/$kokoro"
+    Write-Host "ok   $remote/speech/$voice"
 }
 
 $kws = "$speech\kws"

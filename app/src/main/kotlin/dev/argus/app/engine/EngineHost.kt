@@ -33,6 +33,10 @@ sealed interface EngineState {
 /**
  * Owns the one LiteRT-LM engine in the process. Every model call runs on a single dedicated thread,
  * so loading and inference never touch the main thread and never overlap.
+ *
+ * Model choice (measured on the OnePlus 15, research/bench-2026-10-12.md): E4B by default, with
+ * speculative decoding (MTP) on; E2B while the phone is warm or memory is tight. Swaps happen only
+ * between turns ([maybeSwap]).
  */
 class EngineHost(private val context: Context, private val settings: Settings, private val scope: CoroutineScope) {
 
@@ -42,6 +46,12 @@ class EngineHost(private val context: Context, private val settings: Settings, p
     /** Bumped on every successful load, so callers can tell their chats belong to an old engine. */
     @Volatile var generation = 0
         private set
+
+    /** Set by the power policy and memory callbacks: run the lighter E2B for now. */
+    @Volatile var preferLight = false
+
+    /** The model file currently loaded, if any. */
+    @Volatile private var loadedFile: File? = null
 
     private val _state = MutableStateFlow<EngineState>(EngineState.Unloaded)
     val state: StateFlow<EngineState> = _state.asStateFlow()
@@ -74,7 +84,9 @@ class EngineHost(private val context: Context, private val settings: Settings, p
         _state.value = EngineState.Loading(name)
         scope.launch(thread) {
             try {
-                val e = LiteRtLmEngine(EngineSpec(modelFile = file, cacheDir = File(context.cacheDir, "litertlm")))
+                val e = LiteRtLmEngine(
+                    EngineSpec(modelFile = file, cacheDir = File(context.cacheDir, "litertlm"), speculativeDecoding = true),
+                )
                 val sec = e.load()
                 if (_state.value != EngineState.Loading(name)) {
                     // Unloaded while loading.
@@ -82,6 +94,7 @@ class EngineHost(private val context: Context, private val settings: Settings, p
                     return@launch
                 }
                 engine = e
+                loadedFile = file
                 generation++
                 _state.value = EngineState.Ready(name, sec)
                 Log.i(TAG, "Loaded $name in ${"%.1f".format(sec)} s")
@@ -111,7 +124,22 @@ class EngineHost(private val context: Context, private val settings: Settings, p
         scope.launch(thread) {
             engine?.close()
             engine = null
+            loadedFile = null
         }
+    }
+
+    /**
+     * Loads the other model when the preferred one has changed (heat, memory, settings). Call only
+     * when no turn is running; a chat holds the old engine until its next turn.
+     */
+    @Synchronized
+    fun maybeSwap() {
+        if (_state.value !is EngineState.Ready) return
+        val want = resolveModel() ?: return
+        if (want == loadedFile) return
+        Log.i(TAG, "Switching model to ${label(want)}")
+        unload()
+        ensureLoaded()
     }
 
     /** The model file to load for the current setting, or null when none is on the phone. */
@@ -121,19 +149,26 @@ class EngineHost(private val context: Context, private val settings: Settings, p
         return when (settings.model.value) {
             ModelChoice.E2B -> e2b
             ModelChoice.E4B -> e4b
-            ModelChoice.AUTO -> if (e4b != null && totalRamGb() >= 12) e4b else e2b ?: e4b
+            ModelChoice.AUTO -> when {
+                e4b == null -> e2b
+                e2b == null -> e4b
+                preferLight || memory().totalMem < 12e9 -> e2b
+                // Room for E4B means its file plus working memory, counting what the loaded model already holds.
+                memory().availMem + (loadedFile?.length() ?: 0L) < e4b.length() + HEADROOM_BYTES -> e2b
+                else -> e4b
+            }
         }
     }
 
-    private fun totalRamGb(): Double {
-        val mem = ActivityManager.MemoryInfo()
-        context.getSystemService(ActivityManager::class.java).getMemoryInfo(mem)
-        return mem.totalMem / 1e9
+    private fun memory() = ActivityManager.MemoryInfo().also {
+        context.getSystemService(ActivityManager::class.java).getMemoryInfo(it)
     }
 
     companion object {
         const val E2B_FILE = "gemma-4-E2B-it.litertlm"
         const val E4B_FILE = "gemma-4-E4B-it.litertlm"
+        /** Working memory beyond the weights: KV cache, GPU buffers, vision encoder. */
+        private const val HEADROOM_BYTES = 1_500_000_000L
         private const val TAG = "Argus"
 
         fun label(file: File) = when (file.name) {

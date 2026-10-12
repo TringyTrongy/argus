@@ -127,7 +127,9 @@ class Assistant(
                     }
                 }
                 val parts = buildList {
-                    imageFile?.let { add(Part.ImageFile(it)) }
+                    // Screenshots come with their text, so the image can be cheap (70 tokens matched 280 in the
+                    // M1 bench at a third of the latency); a photo has only the image to go on.
+                    imageFile?.let { add(Part.ImageFile(it, visualBudget = if (screenText != null) 70 else 280)) }
                     val body = when {
                         screenText != null -> "Text on the user's screen:\n$screenText\n\nQuestion: $question"
                         else -> question

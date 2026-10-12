@@ -275,10 +275,9 @@ class BenchRunner(
                             val t = ask(e, textParts)
                             report.add("screen", row(screen.id, q, "text", null, t.first, t.second, base.second))
                             for (budget in VISUAL_BUDGETS) {
-                                setVisualBudget(budget)
-                                val img = ask(e, listOf(Part.ImageFile(shots.getValue(screen.id)), Part.Text("Question: ${q.text}")))
+                                val img = ask(e, listOf(Part.ImageFile(shots.getValue(screen.id), budget), Part.Text("Question: ${q.text}")))
                                 report.add("screen", row(screen.id, q, "image", budget, img.first, img.second, base.second))
-                                val both = ask(e, listOf(Part.ImageFile(shots.getValue(screen.id))) + textParts)
+                                val both = ask(e, listOf(Part.ImageFile(shots.getValue(screen.id), budget)) + textParts)
                                 report.add("screen", row(screen.id, q, "image+text", budget, both.first, both.second, base.second))
                             }
                         }

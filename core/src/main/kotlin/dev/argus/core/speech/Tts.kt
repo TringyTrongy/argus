@@ -155,8 +155,13 @@ class SherpaTts(
 /**
  * Android's built-in TextToSpeech (whatever engine the user has, usually Google Speech Services).
  * Audio is synthesised to a file so the first-audio time comes from [UtteranceProgressListener.onAudioAvailable].
+ * With [stream], each chunk is handed to onAudio as it arrives instead of once at the end.
  */
-class SystemTts(private val context: Context, private val locale: Locale = Locale.US) : SpeechSynth {
+class SystemTts(
+    private val context: Context,
+    private val locale: Locale = Locale.US,
+    private val stream: Boolean = false,
+) : SpeechSynth {
 
     override val name = "android-system"
     private var tts: TextToSpeech? = null
@@ -175,6 +180,30 @@ class SystemTts(private val context: Context, private val locale: Locale = Local
         return (System.nanoTime() - t0) / 1e9
     }
 
+    /**
+     * Picks the best installed voice for [locale]'s language that needs no network, preferring the
+     * same country. Returns false when there is none, so the caller can use a bundled voice instead.
+     */
+    fun useOfflineVoice(): Boolean {
+        val engine = tts ?: return false
+        val offline = engine.voices.orEmpty().filter { v ->
+            v.locale.language == locale.language && !v.isNetworkConnectionRequired &&
+                TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in v.features.orEmpty()
+        }
+        val best = offline.sortedWith(
+            compareByDescending<android.speech.tts.Voice> { it.locale.country == locale.country }
+                .thenByDescending { it.quality }
+                .thenBy { it.latency },
+        ).firstOrNull() ?: return false
+        engine.voice = best
+        voiceName = best.name
+        return true
+    }
+
+    /** The voice in use after [useOfflineVoice], for logs and settings. */
+    var voiceName: String? = null
+        private set
+
     /** True when the voice for [locale] is installed for offline use. */
     fun isOffline(locale: Locale): Boolean {
         val engine = tts ?: return false
@@ -188,15 +217,18 @@ class SystemTts(private val context: Context, private val locale: Locale = Local
         var first = 0L
         var bytes = 0L
         var rate = 24000
+        var format = android.media.AudioFormat.ENCODING_PCM_16BIT
         val id = "u${System.nanoTime()}"
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {}
             override fun onBeginSynthesis(utteranceId: String?, sampleRateInHz: Int, audioFormat: Int, channelCount: Int) {
                 rate = sampleRateInHz
+                format = audioFormat
             }
             override fun onAudioAvailable(utteranceId: String?, audio: ByteArray) {
                 if (first == 0L) first = System.nanoTime()
                 bytes += audio.size
+                if (stream) onAudio(toFloats(audio, format), rate)
             }
             override fun onDone(utteranceId: String?) = done.countDown()
             @Deprecated("Deprecated in Java")
@@ -214,15 +246,25 @@ class SystemTts(private val context: Context, private val locale: Locale = Local
             error("System TTS timed out")
         }
         val end = System.nanoTime()
-        val pcm = runCatching { Wav.read(out) }.getOrNull()
+        val pcm = if (stream) null else runCatching { Wav.read(out) }.getOrNull()
         out.delete()
         pcm?.let { onAudio(it.samples, it.sampleRate) }
-        val seconds = pcm?.seconds ?: (bytes / 2.0 / rate)
+        val bytesPerSample = if (format == android.media.AudioFormat.ENCODING_PCM_FLOAT) 4.0 else 2.0
+        val seconds = pcm?.seconds ?: (bytes / bytesPerSample / rate)
         return TtsStats(((if (first == 0L) end else first) - t0) / 1e6, (end - t0) / 1e6, seconds, first != 0L)
     }
 
     override fun close() {
         tts?.shutdown()
         tts = null
+    }
+
+    private fun toFloats(audio: ByteArray, format: Int): FloatArray {
+        val buf = java.nio.ByteBuffer.wrap(audio).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        return if (format == android.media.AudioFormat.ENCODING_PCM_FLOAT) {
+            FloatArray(audio.size / 4) { buf.getFloat(it * 4) }
+        } else {
+            FloatArray(audio.size / 2) { buf.getShort(it * 2) / 32768f }
+        }
     }
 }

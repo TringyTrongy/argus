@@ -94,6 +94,8 @@ class LiteRtLmEngine(override val spec: EngineSpec) : LlmEngine {
                     is Part.AudioFile -> Content.AudioFile(it.file.absolutePath)
                 }
             })
+            // Read at send time; the engine thread runs one turn at a time, so this applies to this turn only.
+            ExperimentalFlags.visualTokenBudget = parts.filterIsInstance<Part.ImageFile>().firstNotNullOfOrNull { it.visualBudget }
             return run(onText) { cb -> conversation.sendMessageAsync(contents, cb) }
         }
 

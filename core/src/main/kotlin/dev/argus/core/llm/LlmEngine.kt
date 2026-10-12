@@ -51,7 +51,8 @@ data class HistoryMessage(val fromUser: Boolean, val text: String)
 
 sealed interface Part {
     data class Text(val text: String) : Part
-    data class ImageFile(val file: File) : Part
+    /** [visualBudget] tokens for this image (70, 140 or 280 in these builds); null = the engine's cap. */
+    data class ImageFile(val file: File, val visualBudget: Int? = null) : Part
     data class AudioFile(val file: File) : Part
 }
 

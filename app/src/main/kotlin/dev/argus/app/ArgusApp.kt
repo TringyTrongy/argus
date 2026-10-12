@@ -32,6 +32,13 @@ class ArgusApp : Application() {
         super.onCreate()
         graph = AppGraph(this)
     }
+
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // Android is short of memory: prefer E2B from the next turn on.
+        if (level >= TRIM_MEMORY_RUNNING_LOW && level != TRIM_MEMORY_UI_HIDDEN) graph.engine.preferLight = true
+    }
 }
 
 /** Process-wide singletons. The engine lives here so the service and the UI share one warm model. */
@@ -55,15 +62,21 @@ class AppGraph(context: Context) {
     }
 
     init {
-        // Heat: free the GPU when the phone is hot and Argus is idle; load again once it cools.
+        // Heat: E2B while the phone is warm, nothing at all when it is critically hot; back up as it cools.
         scope.launch {
             power.state.collect { p ->
+                engine.preferLight = p.warm
                 val idle = assistant.activity.value == Activity.IDLE && voice.state.value == VoiceState.IDLE
                 when {
-                    p.hot && idle && engine.state.value is EngineState.Ready -> engine.pause("the phone is hot")
-                    !p.warm && engine.state.value is EngineState.Paused -> engine.ensureLoaded()
+                    p.critical && idle && engine.state.value is EngineState.Ready -> engine.pause("the phone is hot")
+                    !p.hot && engine.state.value is EngineState.Paused -> engine.ensureLoaded()
+                    idle -> engine.maybeSwap()
                 }
             }
+        }
+        // A finished turn is the moment to change models if the preference moved during it.
+        scope.launch {
+            assistant.activity.collect { if (it == Activity.IDLE && voice.state.value == VoiceState.IDLE) engine.maybeSwap() }
         }
     }
 }

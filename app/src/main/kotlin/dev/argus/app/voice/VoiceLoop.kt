@@ -240,7 +240,7 @@ class VoiceLoop(
         val heard = heardMs
         var spoken: Double? = null
         val speaker = SpeechOut(
-            speech.tts, route.attributes,
+            speech.tts, speech.ttsRate, route.attributes,
             onFirstAudio = {
                 spoken = (System.nanoTime() - endNs) / 1e6
                 speakStartNs = System.nanoTime()
