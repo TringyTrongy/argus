@@ -54,6 +54,15 @@ class Settings(context: Context) {
         _wakeWord.value = on
     }
 
+    private val _voice = MutableStateFlow(prefs.getString(KEY_VOICE, "").orEmpty())
+    /** The chosen voice's id (see SpeechHost.VoiceOption); empty means the automatic choice. */
+    val voice: StateFlow<String> = _voice.asStateFlow()
+
+    fun setVoice(id: String) {
+        prefs.edit().putString(KEY_VOICE, id).apply()
+        _voice.value = id
+    }
+
     /** First-run setup has been completed or skipped. */
     var setupDone: Boolean
         get() = prefs.getBoolean(KEY_SETUP, false)
@@ -85,5 +94,6 @@ class Settings(context: Context) {
         const val KEY_SETUP = "setup_done"
         const val KEY_EXA = "exa_key"
         const val KEY_BRAVE = "brave_key"
+        const val KEY_VOICE = "voice"
     }
 }

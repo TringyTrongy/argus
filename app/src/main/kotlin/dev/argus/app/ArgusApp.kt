@@ -55,7 +55,7 @@ class AppGraph(context: Context) {
     val engine = EngineHost(context, settings, scope)
     val search = SearchService(context, settings, network)
     val assistant = Assistant(context, engine, store, search, scope)
-    val speech = SpeechHost(context, scope)
+    val speech = SpeechHost(context, settings, scope)
     val voice = VoiceLoop(context, speech, engine, assistant)
     val power = PowerPolicy(context)
     val wake = WakeWord(context, speech, voice, power, scope) { level ->

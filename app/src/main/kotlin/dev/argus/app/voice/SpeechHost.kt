@@ -2,23 +2,27 @@ package dev.argus.app.voice
 
 import android.content.Context
 import android.util.Log
+import dev.argus.app.net.NetworkTracker
+import dev.argus.app.settings.Settings
 import dev.argus.core.speech.MoonshineAsr
 import dev.argus.core.speech.SherpaTts
+import dev.argus.core.speech.SileroVad
 import dev.argus.core.speech.SpeechSynth
 import dev.argus.core.speech.SystemTts
-import java.util.Locale
-import dev.argus.core.speech.SileroVad
-import dev.argus.app.net.NetworkTracker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 sealed interface SpeechState {
     data object Unloaded : SpeechState
@@ -29,14 +33,17 @@ sealed interface SpeechState {
     data class Failed(val message: String) : SpeechState
 }
 
+/** A voice Argus can speak with, for the picker in Settings. */
+data class VoiceOption(val id: String, val label: String, val detail: String)
+
 /**
  * Loads and keeps the speech models: Silero VAD, Moonshine Small (streaming ASR) and the voice.
- * The voice is Android's own TTS when an offline voice is installed (first audio ~50 ms on the
- * OnePlus 15), otherwise the bundled sherpa Pocket voice (~0.3 s); Kokoro measured slower than real
- * time there (research/bench-2026-10-12.md). Model files live under speech/ and are pushed with adb
- * during development.
+ * The voice is the user's choice from [voices]; by default Android's own TTS when an offline voice
+ * is installed (first audio ~50 ms on the OnePlus 15), otherwise the bundled sherpa Pocket voice
+ * (~0.3 s). Kokoro measured slower than real time there (research/bench-2026-10-12.md). Model files
+ * live under speech/ and are pushed with adb during development.
  */
-class SpeechHost(private val context: Context, private val scope: CoroutineScope) {
+class SpeechHost(private val context: Context, private val settings: Settings, private val scope: CoroutineScope) {
 
     private val thread = Executors.newSingleThreadExecutor { Thread(it, "argus-speech-load") }.asCoroutineDispatcher()
 
@@ -60,6 +67,22 @@ class SpeechHost(private val context: Context, private val scope: CoroutineScope
     /** Which voice is speaking, for logs and settings. */
     @Volatile var voiceLabel: String = ""
         private set
+
+    private val _voices = MutableStateFlow<List<VoiceOption>>(emptyList())
+    /** The voices on this phone, filled in once speech has loaded. */
+    val voices: StateFlow<List<VoiceOption>> = _voices.asStateFlow()
+
+    private val _voiceId = MutableStateFlow("")
+    /** The id of the voice in use. */
+    val voiceId: StateFlow<String> = _voiceId.asStateFlow()
+
+    private val _switching = MutableStateFlow<String?>(null)
+    /** The voice being loaded or played as a sample, if any. */
+    val switching: StateFlow<String?> = _switching.asStateFlow()
+
+    private val _firstAudioMs = MutableStateFlow<Map<String, Double>>(emptyMap())
+    /** Measured time to first sound for each voice sampled, by id. */
+    val firstAudioMs: StateFlow<Map<String, Double>> = _firstAudioMs.asStateFlow()
 
     /**
      * Downloads Moonshine (the one speech model that can come straight from its CDN), counted by the
@@ -96,19 +119,45 @@ class SpeechHost(private val context: Context, private val scope: CoroutineScope
                 vad = SileroVad(vadFile)
                 asrCandidate.load()
                 asr = asrCandidate
-                val voice = loadVoice()
-                if (voice == null) {
+                val chosen = settings.voice.value.takeIf { it.isNotEmpty() }?.let { id -> runCatching { open(id) }.getOrNull()?.let { id to it } }
+                val (id, voice) = chosen ?: autoVoice() ?: run {
                     _state.value = SpeechState.Missing(dir.absolutePath, listOf("$POCKET/ (no offline system voice is installed)"))
                     return@launch
                 }
-                tts = voice
-                // The first call allocates; pay for it now, and learn the output rate.
-                tts.synthesize("Ready.") { _, rate -> ttsRate = rate }
+                use(id, voice)
+                _voices.value = listVoices()
                 Log.i(TAG, "Speech ready in ${"%.1f".format((System.nanoTime() - t0) / 1e9)} s; voice $voiceLabel at $ttsRate Hz")
                 _state.value = SpeechState.Ready
             } catch (t: Throwable) {
                 Log.e(TAG, "Speech models failed to load", t)
                 _state.value = SpeechState.Failed(t.message ?: t::class.simpleName.orEmpty())
+            }
+        }
+    }
+
+    /**
+     * Switches to voice [id], remembers it, and says a sample through the same route a reply uses,
+     * timing its first sound. Call while Argus isn't talking.
+     */
+    fun select(id: String) {
+        if (_state.value !is SpeechState.Ready || _switching.value != null) return
+        _switching.value = id
+        settings.setVoice(id)
+        scope.launch(thread) {
+            try {
+                if (id != _voiceId.value) {
+                    val old = tts
+                    use(id, open(id))
+                    // A reply may still be speaking with the old voice; free it once that is surely over.
+                    scope.launch { delay(RETIRE_MS); runCatching { old.close() } }
+                }
+                val ms = sample()
+                _firstAudioMs.value = _firstAudioMs.value + (id to ms)
+                Log.i(TAG, "Voice $voiceLabel: first sound in %.0f ms".format(ms))
+            } catch (t: Throwable) {
+                Log.e(TAG, "Could not switch to voice $id", t)
+            } finally {
+                _switching.value = null
             }
         }
     }
@@ -123,23 +172,92 @@ class SpeechHost(private val context: Context, private val scope: CoroutineScope
         scope.launch(thread) { runCatching { system.synthesize("Okay.") } }
     }
 
-    /** Android's TTS with an installed offline voice, else bundled Pocket, else null. */
-    private fun loadVoice(): SpeechSynth? {
-        val locale = Locale.getDefault().takeIf { it.language == "en" } ?: Locale.US
-        val system = SystemTts(context, locale, stream = true)
-        val ok = runCatching { system.load(); system.useOfflineVoice() }.getOrDefault(false)
-        if (ok) {
-            voiceLabel = "Android TTS (${system.voiceName})"
-            return system
+    // ---- Voices -----------------------------------------------------------------------------------
+
+    private val locale get() = Locale.getDefault().takeIf { it.language == "en" } ?: Locale.US
+
+    /** Every voice the picker can offer on this phone: Android's offline English voices, then bundled ones. */
+    private fun listVoices(): List<VoiceOption> = buildList {
+        val system = (tts as? SystemTts) ?: SystemTts(context, locale).takeIf { runCatching { it.load() }.isSuccess }
+        system?.offlineVoices()?.forEach { v ->
+            // Google's names look like en-in-x-enc-local; the part after "x" tells same-language voices apart.
+            val code = v.name.split('-').let { p -> if (p.size > 3 && p[2] == "x") p[3] else v.name }
+            add(VoiceOption("$SYSTEM:${v.name}", "Android · ${v.locale.getDisplayName(Locale.ENGLISH)}", "Built into the phone · voice $code"))
         }
+        if (system != null && system !== tts) system.close()
+        if (File(pocketDir, "lm_main.int8.onnx").exists()) {
+            add(VoiceOption("$POCKET_ID:bria.wav", "Pocket · Bria", "Comes with Argus"))
+            if (File(pocketDir, "test_wavs/loona.wav").exists()) add(VoiceOption("$POCKET_ID:loona.wav", "Pocket · Loona", "Comes with Argus"))
+        }
+        if (File(dir, SUPERTONIC).exists()) add(VoiceOption("$SUPERTONIC_ID:0", "Supertonic", "Comes with Argus"))
+        if (File(dir, KOKORO).exists()) add(VoiceOption("$KOKORO_ID:3", "Kokoro · Heart", "Comes with Argus · slower than real time on this phone"))
+    }
+
+    /** Builds and loads the voice [id]. */
+    private fun open(id: String): SpeechSynth {
+        val kind = id.substringBefore(':')
+        val arg = id.substringAfter(':')
+        return when (kind) {
+            SYSTEM -> SystemTts(context, locale, stream = true).also { s ->
+                s.load()
+                check(s.useVoice(arg)) { "Voice $arg is not installed" }
+            }
+            POCKET_ID -> SherpaTts(SherpaTts.Kind.POCKET, pocketDir, pocketVoice = arg).also { it.load() }
+            SUPERTONIC_ID -> SherpaTts(SherpaTts.Kind.SUPERTONIC, File(dir, SUPERTONIC), speakerId = arg.toInt()).also { it.load() }
+            KOKORO_ID -> SherpaTts(SherpaTts.Kind.KOKORO, File(dir, KOKORO), speakerId = arg.toInt()).also { it.load() }
+            else -> error("Unknown voice $id")
+        }
+    }
+
+    /** Android's TTS with its best installed offline voice, else bundled Pocket, else null. */
+    private fun autoVoice(): Pair<String, SpeechSynth>? {
+        val system = SystemTts(context, locale, stream = true)
+        if (runCatching { system.load(); system.useOfflineVoice() }.getOrDefault(false)) return "$SYSTEM:${system.voiceName}" to system
         system.close()
         if (!File(pocketDir, "lm_main.int8.onnx").exists()) return null
-        voiceLabel = "Pocket (bundled)"
-        return SherpaTts(SherpaTts.Kind.POCKET, pocketDir).also { it.load() }
+        return "$POCKET_ID:bria.wav" to SherpaTts(SherpaTts.Kind.POCKET, pocketDir).also { it.load() }
+    }
+
+    /** Makes [voice] the one replies use. The first call allocates; pay for it now, and learn the output rate. */
+    private fun use(id: String, voice: SpeechSynth) {
+        voice.synthesize("Ready.") { _, rate -> ttsRate = rate }
+        tts = voice
+        _voiceId.value = id
+        voiceLabel = when (voice) {
+            is SystemTts -> "Android TTS (${voice.voiceName})"
+            else -> id.replace(':', ' ').removeSuffix(".wav")
+        }
+    }
+
+    /** Says a sample with the current voice, as a reply would sound. Returns ms to its first sound. */
+    private fun sample(): Double {
+        val route = AudioRoute(context)
+        route.begin()
+        val done = CountDownLatch(1)
+        val t0 = System.nanoTime()
+        var first = Double.NaN
+        try {
+            val out = SpeechOut(tts, ttsRate, route.attributes, onFirstAudio = { first = (System.nanoTime() - t0) / 1e6 }, onFinished = { done.countDown() })
+            // Chunked like a reply, so the time to first sound is what a reply would get.
+            SpeechChunker { out.say(it) }.apply { add(SAMPLE); finish() }
+            out.endOfText()
+            done.await(20, TimeUnit.SECONDS)
+        } finally {
+            route.end()
+        }
+        return first
     }
 
     companion object {
         const val POCKET = "sherpa-onnx-pocket-tts-int8-2026-01-26"
+        const val SUPERTONIC = "sherpa-onnx-supertonic-3-tts-int8-2026-05-11"
+        const val KOKORO = "kokoro-int8-multi-lang-v1_0"
+        private const val SYSTEM = "system"
+        private const val POCKET_ID = "pocket"
+        private const val SUPERTONIC_ID = "supertonic"
+        private const val KOKORO_ID = "kokoro"
+        private const val SAMPLE = "Hi, I'm Argus. I run entirely on your phone, so you can ask me anything, even offline."
+        private const val RETIRE_MS = 120_000L
         private const val TAG = "Argus"
     }
 }

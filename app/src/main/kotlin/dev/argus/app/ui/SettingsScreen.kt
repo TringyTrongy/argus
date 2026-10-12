@@ -135,6 +135,31 @@ fun SettingsScreen(vm: ConversationViewModel, onBack: () -> Unit, onSetup: () ->
                 Text(stringResource(R.string.settings_setup), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            // Voices are judged by ear: tapping one makes it Argus's voice and says a sample with it.
+            val voices by vm.voices.collectAsStateWithLifecycle()
+            val voiceId by vm.voiceId.collectAsStateWithLifecycle()
+            val switching by vm.voiceSwitching.collectAsStateWithLifecycle()
+            val firstMs by vm.voiceFirstAudioMs.collectAsStateWithLifecycle()
+            if (voices.isNotEmpty()) {
+                Section(stringResource(R.string.settings_voice)) {
+                    Text(
+                        stringResource(R.string.settings_voice_sub),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+                    )
+                    for (v in voices) {
+                        val ms = firstMs[v.id]
+                        val detail = when {
+                            switching == v.id -> stringResource(R.string.settings_voice_sampling)
+                            ms != null -> stringResource(R.string.settings_voice_measured, v.detail, ms / 1000)
+                            else -> v.detail
+                        }
+                        Choice(v.label, detail, voiceId == v.id) { vm.selectVoice(v.id) }
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
             Section(stringResource(R.string.settings_conversations)) {
                 Choice(
                     stringResource(R.string.settings_single), stringResource(R.string.settings_single_sub),

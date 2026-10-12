@@ -146,6 +146,10 @@
     <string name="setup_wake_missing">Needs the wake-word model on the phone</string>
     <string name="setup_wake_needs_assistant">Works with the screen off only when Argus is the default assistant</string>
     <string name="settings_setup">Setup checklist</string>
+    <string name="settings_voice">Voice</string>
+    <string name="settings_voice_sub">Tap a voice to hear it. Argus answers in the one you pick.</string>
+    <string name="settings_voice_sampling">Speaking a sample…</string>
+    <string name="settings_voice_measured">%1$s · first sound in %2$.1f s</string>
 
     <!-- Settings -->
     <string name="settings">Settings</string>

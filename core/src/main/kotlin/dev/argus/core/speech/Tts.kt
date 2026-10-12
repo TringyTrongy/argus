@@ -56,6 +56,8 @@ class SherpaTts(
     private val speakerId: Int = 0,
     private val threads: Int = 4,
     val pocketSteps: Int = 2,
+    /** Pocket clones this clip's voice, from the model's test_wavs/. */
+    private val pocketVoice: String = "bria.wav",
 ) : SpeechSynth {
 
     enum class Kind { KOKORO, POCKET, SUPERTONIC }
@@ -109,7 +111,7 @@ class SherpaTts(
         }
         // Pocket TTS clones a voice from a reference clip shipped with the model. Read it first so a
         // missing file can't leave a native OfflineTts behind.
-        if (kind == Kind.POCKET) reference = Wav.read(File(dir, "test_wavs/bria.wav"))
+        if (kind == Kind.POCKET) reference = Wav.read(File(dir, "test_wavs/$pocketVoice"))
         tts = OfflineTts(null, OfflineTtsConfig(model = model))
         return (System.nanoTime() - t0) / 1e9
     }
@@ -197,6 +199,29 @@ class SystemTts(
         ).firstOrNull() ?: return false
         engine.voice = best
         voiceName = best.name
+        return true
+    }
+
+    /** Installed English voices that need no network, best first, for the voice picker. */
+    fun offlineVoices(): List<android.speech.tts.Voice> {
+        val engine = tts ?: return emptyList()
+        return engine.voices.orEmpty().filter { v ->
+            v.locale.language == locale.language && !v.isNetworkConnectionRequired &&
+                TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in v.features.orEmpty()
+        }.sortedWith(
+            compareByDescending<android.speech.tts.Voice> { it.locale.country == locale.country }
+                .thenBy { it.locale.country }
+                .thenByDescending { it.quality }
+                .thenBy { it.name },
+        )
+    }
+
+    /** Uses the installed voice called [name]; false if there is none. */
+    fun useVoice(name: String): Boolean {
+        val engine = tts ?: return false
+        val v = engine.voices.orEmpty().firstOrNull { it.name == name } ?: return false
+        engine.voice = v
+        voiceName = v.name
         return true
     }
 

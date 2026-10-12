@@ -198,6 +198,14 @@ class ConversationViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     val setupDone: Boolean get() = g.settings.setupDone
+    val voices = g.speech.voices
+    val voiceId = g.speech.voiceId
+    val voiceSwitching = g.speech.switching
+    val voiceFirstAudioMs = g.speech.firstAudioMs
+    /** Picks a voice and plays a sample with it, unless Argus is in the middle of a voice turn. */
+    fun selectVoice(id: String) {
+        if (g.voice.state.value == VoiceState.IDLE) g.speech.select(id)
+    }
     val searchProvider = g.settings.searchProvider
     fun setSearchProvider(p: SearchProvider) = g.settings.setSearchProvider(p)
     var exaKey: String
