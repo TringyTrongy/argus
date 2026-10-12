@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Bundle
+import android.os.PowerManager
+import dev.argus.app.assist.ArgusSession
 import dev.argus.app.assist.ArgusInteractionService
 import dev.argus.app.chat.Activity
 import dev.argus.app.chat.Assistant
@@ -60,8 +62,14 @@ class AppGraph(context: Context) {
         if (!voice.ready) return@WakeWord
         Earcon.wake()
         voice.startFromWake(level)
+        // Light the screen so the user sees Argus heard them; with it dark, Android also closed the
+        // overlay at once. The overlay keeps it on while it shows; this lock only wakes it.
+        @Suppress("DEPRECATION")
+        context.getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "argus:wake")
+            .acquire(3_000)
         // When Argus is the default assistant, show the overlay too (without the screenshot).
-        ArgusInteractionService.instance?.showSession(Bundle(), 0)
+        ArgusInteractionService.instance?.showSession(Bundle().apply { putBoolean(ArgusSession.EXTRA_WAKE, true) }, 0)
     }
 
     init {

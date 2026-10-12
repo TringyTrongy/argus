@@ -9,6 +9,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
+import android.os.PowerManager
 import android.service.voice.VoiceInteractionSession
 import android.view.View
 import android.view.WindowManager
@@ -55,6 +56,7 @@ class ArgusSession(context: Context) : VoiceInteractionSession(context), Lifecyc
     }
 
     @Volatile private var screenshot: Bitmap? = null
+    private var fromWake = false
     @Volatile private var screenText: String? = null
     private val screenAttached = mutableStateOf(false)
     /** Conversation length when the overlay opened; the overlay shows only what happens after. */
@@ -91,6 +93,14 @@ class ArgusSession(context: Context) : VoiceInteractionSession(context), Lifecyc
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
+        fromWake = args?.getBoolean(EXTRA_WAKE) == true
+        // "Hey Argus" can come with the screen dark and locked: turn it on and show over the lock screen.
+        window.window?.let { w ->
+            @Suppress("DEPRECATION")
+            val flags = WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+            if (fromWake) w.addFlags(flags) else w.clearFlags(flags)
+        }
         screenshot = null
         screenText = null
         screenAttached.value = false
@@ -121,7 +131,10 @@ class ArgusSession(context: Context) : VoiceInteractionSession(context), Lifecyc
     }
 
     override fun onHide() {
-        g.voice.cancel()
+        // Closing the overlay stops Argus, except when Android hides it because the screen is off
+        // during a "Hey Argus" turn: voice comes first, and that turn carries on without the screen.
+        val screenOn = context.getSystemService(PowerManager::class.java).isInteractive
+        if (!(fromWake && !screenOn)) g.voice.cancel()
         g.voice.screenContext = null
         vm.screenContext = null
         lifecycleRegistry.currentState = Lifecycle.State.CREATED
@@ -137,5 +150,10 @@ class ArgusSession(context: Context) : VoiceInteractionSession(context), Lifecyc
     private fun openApp() {
         startAssistantActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         hide()
+    }
+
+    companion object {
+        /** showSession() argument: the session was opened by "Hey Argus", maybe with the screen off. */
+        const val EXTRA_WAKE = "dev.argus.app.WAKE"
     }
 }

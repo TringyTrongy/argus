@@ -141,13 +141,17 @@ class VoiceLoop(
      * Starts a turn because "Hey Argus" was heard. If no question follows within 3 s it ends without
      * a word: that silence is the second check against false wakes.
      */
-    fun startFromWake(wakeDb: Double) = start(quiet = true, near = wakeDb)
+    fun startFromWake(wakeDb: Double) = start(quiet = true, near = wakeDb, wake = true)
 
     @Volatile private var quiet = false
 
-    private fun start(quiet: Boolean, near: Double = userDb) {
+    /** This session began with "Hey Argus". */
+    @Volatile private var fromWake = false
+
+    private fun start(quiet: Boolean, near: Double = userDb, wake: Boolean = false) {
         if (!ready || sessionOpen) return
         this.quiet = quiet
+        fromWake = wake
         nearDb = near
         sessionOpen = true
         val mine = ++session
@@ -259,6 +263,13 @@ class VoiceLoop(
             endSession()
             return
         }
+        // After a wake, the tail of the phrase or a repeat of it ("A. August." on the phone, when the
+        // dark screen gave no sign Argus had heard) is not the question: keep listening for that.
+        if (fromWake && isWakeEcho(text)) {
+            Log.i(TAG, "Ignoring \"$text\": the wake phrase again")
+            beginListening(preRoll = emptyList())
+            return
+        }
         _partial.value = ""
         _state.value = VoiceState.THINKING
         val level = if (speechFrames >= MIN_LEVEL_FRAMES) speechDbSum / speechFrames else null
@@ -337,6 +348,9 @@ class VoiceLoop(
         beginListening(preRoll.toList())
     }
 
+    private fun isWakeEcho(text: String): Boolean =
+        text.lowercase().split(Regex("[^a-z]+")).filter { it.isNotEmpty() }.all { it in WAKE_ECHO }
+
     private fun dbfs(frame: FloatArray): Double {
         var sum = 0.0
         for (s in frame) sum += s * s
@@ -354,6 +368,8 @@ class VoiceLoop(
         const val NEAR_MARGIN_DB = 10.0
         /** While listening, speech more than this far below the speaker's level is the room. */
         const val LISTEN_MARGIN_DB = 15.0
+        /** How Moonshine hears "Hey Argus" or a piece of it. */
+        val WAKE_ECHO = setOf("hey", "hi", "a", "ok", "okay", "argus", "august", "angus", "argos", "arcus", "argue", "us")
         /** Speech frames (32 ms) needed before a turn's loudness counts. */
         const val MIN_LEVEL_FRAMES = 10
         const val NO_SPEECH_MS = 7000L

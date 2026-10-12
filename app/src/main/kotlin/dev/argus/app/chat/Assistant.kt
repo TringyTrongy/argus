@@ -108,7 +108,9 @@ class Assistant(
                 var offline = false
                 var filled = false
                 fun filler() {
-                    if (!filled) hooks?.onFiller?.invoke(CHECKING)
+                    // Only when there is a search to wait for: with no key set it said "Checking the web."
+                    // and then that it couldn't.
+                    if (!filled && search.configured) hooks?.onFiller?.invoke(CHECKING)
                     filled = true
                 }
 
