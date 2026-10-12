@@ -63,6 +63,11 @@ class Assistant(
     /** Set by [interrupt]: how much of the reply was spoken before the user cut in. */
     @Volatile private var interruptedAt: Int? = null
 
+    /** The reply being taken back by [retract], with the question it answered. */
+    @Volatile private var retracting: Pair<String, String>? = null
+    /** Question turn id per reply turn id, for [retract]. */
+    private val questionOf = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     /** Told to the model with the next question after the user cut off a reply it had finished writing. */
     @Volatile private var cutNote: String? = null
 
@@ -100,7 +105,9 @@ class Assistant(
                 val imageFile = image?.let { importImage(it) } ?: screen?.screenshot?.let { saveImage(it) }
                 val screenText = screen?.text?.takeIf { it.isNotBlank() }
                 val prior = store.current.value
-                store.addTurn(Turn(speaker = Speaker.USER, text = text.trim(), imagePath = imageFile?.absolutePath, screenText = screenText))
+                val asked = Turn(speaker = Speaker.USER, text = text.trim(), imagePath = imageFile?.absolutePath, screenText = screenText)
+                questionOf[reply.id] = asked.id
+                store.addTurn(asked)
                 store.addTurn(reply)
                 hooks?.onReplyCreated?.invoke(reply.id)
                 val model = (engine.state.value as? EngineState.Ready)?.model ?: error("The model isn't ready yet")
@@ -214,6 +221,8 @@ class Assistant(
                 }
             } finally {
                 synchronized(notes) { notes.remove(reply.id) }
+                if (retracting?.first == reply.id) forget(reply.id)
+                questionOf.remove(reply.id)
                 _activity.value = Activity.IDLE
                 hooks?.onComplete?.invoke(ok)
             }
@@ -246,6 +255,29 @@ class Assistant(
             // was spoken cost seconds on a long conversation; telling it where it was cut costs a few tokens.
             heard?.let { cutNote = "(The user cut you off. They heard only: \"${it.trim()}\")" }
         }
+    }
+
+    /**
+     * The user hadn't finished: they paused, Argus began answering, and they went on before it said a
+     * word. Takes back that reply and its question; the voice loop asks the whole question again.
+     */
+    fun retract(replyId: String) {
+        val question = questionOf[replyId] ?: return
+        retracting = replyId to question
+        if (_activity.value != Activity.IDLE) {
+            stopRequested = true
+            chat?.cancel()
+        } else {
+            scope.launch { forget(replyId) }
+        }
+    }
+
+    /** Drops a retracted question and reply from the conversation and from the model's context. */
+    private suspend fun forget(replyId: String) {
+        val (_, question) = retracting?.takeIf { it.first == replyId } ?: return
+        retracting = null
+        store.removeTurns(setOf(question, replyId))
+        runCatching { engine.run { dropChat() } }
     }
 
     /** Adds voice timings to a reply, now or, if it is still being written, when it finishes. */

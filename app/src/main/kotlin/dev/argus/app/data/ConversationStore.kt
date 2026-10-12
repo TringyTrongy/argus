@@ -39,6 +39,8 @@ class ConversationStore(private val dir: File, private val settings: Settings) {
     fun addTurn(turn: Turn) = mutate(persist = true) { it.copy(turns = it.turns + turn) }
 
     /** Changes one turn of the open conversation. Pass [persist] when the turn is finished. */
+    fun removeTurns(ids: Set<String>) = mutate(persist = true) { c -> c.copy(turns = c.turns.filterNot { it.id in ids }) }
+
     fun updateTurn(id: String, persist: Boolean = false, change: (Turn) -> Turn) =
         mutate(persist) { c -> c.copy(turns = c.turns.map { if (it.id == id) change(it) else it }) }
 

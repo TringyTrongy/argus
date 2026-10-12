@@ -95,6 +95,9 @@ class VoiceLoop(
      * they neither count as the question nor keep the turn from ending.
      */
     @Volatile private var nearDb = Double.NaN
+    /** This utterance's audio so far, and the previous one's, for when the user turns out not to be done. */
+    private val utterance = ArrayList<FloatArray>()
+    private var lastUtterance: List<FloatArray> = emptyList()
     private var speechDbSum = 0.0
     private var speechFrames = 0
     @Volatile private var replyId: String? = null
@@ -219,6 +222,8 @@ class VoiceLoop(
         speech.vad.reset()
         stream = speech.asr.Stream { _partial.value = it }
         preRoll.forEach { stream?.push(it) }
+        utterance.clear()
+        utterance.addAll(preRoll)
         listenStartNs = System.nanoTime()
         heardSpeech = preRoll.isNotEmpty()
         speechRun = 0
@@ -232,6 +237,7 @@ class VoiceLoop(
 
     private fun listen(frame: FloatArray, p: Float, db: Double) {
         stream?.push(frame)
+        if (utterance.size < MAX_UTTERANCE_FRAMES) utterance.add(frame)
         if (p > 0.5f && (nearDb.isNaN() || db > nearDb - LISTEN_MARGIN_DB)) {
             speechDbSum += db
             speechFrames++
@@ -252,6 +258,8 @@ class VoiceLoop(
     }
 
     private fun finishUtterance() {
+        lastUtterance = utterance.toList()
+        speakStartNs = 0L
         endpointNs = if (endRequested) 0L else System.nanoTime()
         speechEndNs = System.nanoTime() - silenceMs * 1_000_000L
         val text = stream?.finish().orEmpty()
@@ -341,9 +349,21 @@ class VoiceLoop(
     private fun bargeIn() {
         val speaker = out
         out = null
+        val silentSoFar = speakStartNs == 0L
         val spokenChars = speaker?.stop() ?: 0
-        replyId?.let { assistant.interrupt(it, spokenChars) } ?: assistant.stop()
         speakStartNs = 0L
+        val reply = replyId
+        if (silentSoFar && reply != null) {
+            // Argus hasn't said a word, so this is the same question: the user paused mid-sentence and went
+            // on ("Convert one litre into… millilitres" became "Convert one liter into." and "Bismillah.").
+            // Take the half-made answer back and transcribe the whole question again, both parts together.
+            Log.i(TAG, "The user went on after a pause; asking the whole question again")
+            assistant.retract(reply)
+            val earlier = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<FloatArray, Boolean>()).apply { addAll(lastUtterance) }
+            beginListening(lastUtterance + preRoll.filterNot { it in earlier })
+            return
+        }
+        replyId?.let { assistant.interrupt(it, spokenChars) } ?: assistant.stop()
         // Keep the onset of the user's speech: it began a few frames before the trigger.
         beginListening(preRoll.toList())
     }
@@ -375,5 +395,6 @@ class VoiceLoop(
         const val NO_SPEECH_MS = 7000L
         const val WAKE_NO_SPEECH_MS = 3000L
         const val MAX_UTTERANCE_MS = 30_000L
+        const val MAX_UTTERANCE_FRAMES = (MAX_UTTERANCE_MS / FRAME_MS).toInt() + PRE_ROLL_FRAMES
     }
 }
