@@ -37,7 +37,8 @@ class WakeWord(
     private val voice: VoiceLoop,
     private val power: PowerPolicy,
     private val scope: CoroutineScope,
-    private val onWake: () -> Unit,
+    /** Gets the wake phrase's loudness (dBFS), so the question that follows can be told from the room. */
+    private val onWake: (levelDb: Double) -> Unit,
 ) {
     private val _state = MutableStateFlow(WakeState.OFF)
     val state: StateFlow<WakeState> = _state.asStateFlow()
@@ -121,20 +122,51 @@ class WakeWord(
             // A separate VAD instance: the voice loop's is busy with its own frames.
             vad = dev.argus.core.speech.SileroVad(File(speech.dir, "silero_vad.onnx"))
             var speechTail = 0 // frames to keep feeding the spotter after speech stops
+            val preRoll = java.util.ArrayDeque<FloatArray>()
+            Log.i(TAG, "Wake word listening")
+            // One line per stretch of speech, so a missed "Hey Argus" shows whether it was heard at all.
+            var heardFrames = 0
+            var peakDb = -120.0
+            val recentDb = java.util.ArrayDeque<Double>() // the last second of speech frames
             while (running) {
                 val frame = frames.poll(100, TimeUnit.MILLISECONDS) ?: continue
                 val talking = vad.probability(frame) > 0.4f
+                if (talking) {
+                    val db = dbfs(frame)
+                    heardFrames++
+                    peakDb = maxOf(peakDb, db)
+                    recentDb.addLast(db)
+                    if (recentDb.size > 32) recentDb.removeFirst()
+                } else if (speechTail == 1 && heardFrames > 0) {
+                    Log.i(TAG, "Wake word: speech %d ms, peak %.0f dBFS, no match".format(heardFrames * 32, peakDb))
+                    heardFrames = 0
+                    peakDb = -120.0
+                }
+                val onset = speechTail == 0 && talking
                 speechTail = if (talking) TAIL_FRAMES else maxOf(0, speechTail - 1)
-                if (speechTail == 0) continue
+                if (speechTail == 0) {
+                    preRoll.addLast(frame)
+                    if (preRoll.size > PRE_ROLL_FRAMES) preRoll.removeFirst()
+                    continue
+                }
+                if (onset) {
+                    // The VAD rises a few frames into a word; without the audio before it the spotter
+                    // heard "-ey Argus" and missed loud, clear attempts on the phone.
+                    spotter.reset(stream)
+                    for (f in preRoll) stream.acceptWaveform(f, 16000)
+                    preRoll.clear()
+                }
                 stream.acceptWaveform(frame, 16000)
                 while (spotter.isReady(stream)) spotter.decode(stream)
                 val hit = spotter.getResult(stream).keyword
                 if (hit.isNotBlank()) {
-                    Log.i(TAG, "Wake word: $hit")
+                    // The phrase's level: the louder half of its last second, i.e. its vowels.
+                    val level = recentDb.sortedDescending().take(maxOf(1, recentDb.size / 2)).average()
+                    Log.i(TAG, "Wake word: $hit (speech %d ms, peak %.0f dBFS, level %.0f dBFS)".format(heardFrames * 32, peakDb, level))
                     spotter.reset(stream)
                     running = false
                     // Hand the microphone to the voice loop.
-                    scope.launch { mic?.stop(); mic = null; onWake() }
+                    scope.launch { mic?.stop(); mic = null; onWake(level) }
                 }
             }
         } catch (t: Throwable) {
@@ -144,6 +176,12 @@ class WakeWord(
             spotter?.release()
             vad?.close()
         }
+    }
+
+    private fun dbfs(frame: FloatArray): Double {
+        var sum = 0.0
+        for (x in frame) sum += x * x
+        return 10 * kotlin.math.log10(maxOf(sum / frame.size, 1e-12))
     }
 
     private companion object {
@@ -156,5 +194,6 @@ class WakeWord(
         const val KEYWORDS = "keywords.txt"
         const val THRESHOLD = 0.25f
         const val TAIL_FRAMES = 20 // about 640 ms
+        const val PRE_ROLL_FRAMES = 10 // about 320 ms before the VAD fires
     }
 }

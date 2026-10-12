@@ -56,10 +56,10 @@ class AppGraph(context: Context) {
     val speech = SpeechHost(context, scope)
     val voice = VoiceLoop(context, speech, engine, assistant)
     val power = PowerPolicy(context)
-    val wake = WakeWord(context, speech, voice, power, scope) {
+    val wake = WakeWord(context, speech, voice, power, scope) { level ->
         if (!voice.ready) return@WakeWord
         Earcon.wake()
-        voice.startFromWake()
+        voice.startFromWake(level)
         // When Argus is the default assistant, show the overlay too (without the screenshot).
         ArgusInteractionService.instance?.showSession(Bundle(), 0)
     }

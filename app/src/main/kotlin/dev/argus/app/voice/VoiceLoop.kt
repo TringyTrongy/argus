@@ -89,6 +89,12 @@ class VoiceLoop(
      * than the person holding the phone, and in a busy room they kept cutting Argus off.
      */
     @Volatile private var userDb = Double.NaN
+    /**
+     * This session's speaker level: the "Hey Argus" that woke it, else [userDb], else (until the
+     * first utterance of a tapped session) unknown. Voices well below it are the room, not the user:
+     * they neither count as the question nor keep the turn from ending.
+     */
+    @Volatile private var nearDb = Double.NaN
     private var speechDbSum = 0.0
     private var speechFrames = 0
     @Volatile private var replyId: String? = null
@@ -135,13 +141,14 @@ class VoiceLoop(
      * Starts a turn because "Hey Argus" was heard. If no question follows within 3 s it ends without
      * a word: that silence is the second check against false wakes.
      */
-    fun startFromWake() = start(quiet = true)
+    fun startFromWake(wakeDb: Double) = start(quiet = true, near = wakeDb)
 
     @Volatile private var quiet = false
 
-    private fun start(quiet: Boolean) {
+    private fun start(quiet: Boolean, near: Double = userDb) {
         if (!ready || sessionOpen) return
         this.quiet = quiet
+        nearDb = near
         sessionOpen = true
         val mine = ++session
         try {
@@ -221,14 +228,15 @@ class VoiceLoop(
 
     private fun listen(frame: FloatArray, p: Float, db: Double) {
         stream?.push(frame)
-        if (p > 0.5f) {
+        if (p > 0.5f && (nearDb.isNaN() || db > nearDb - LISTEN_MARGIN_DB)) {
             speechDbSum += db
             speechFrames++
         }
-        speechRun = if (p > 0.5f) speechRun + 1 else 0
+        val near = nearDb.isNaN() || db > nearDb - LISTEN_MARGIN_DB
+        speechRun = if (p > 0.5f && near) speechRun + 1 else 0
         if (speechRun >= 3) quiet = false
         if (speechRun >= 3) heardSpeech = true
-        if (heardSpeech) silenceMs = if (p < 0.35f) silenceMs + FRAME_MS else 0
+        if (heardSpeech) silenceMs = if (p < 0.35f || !near) silenceMs + FRAME_MS else 0
         val elapsedMs = (System.nanoTime() - listenStartNs) / 1_000_000
         when {
             endRequested || (heardSpeech && silenceMs >= hangoverMs) || elapsedMs > MAX_UTTERANCE_MS -> finishUtterance()
@@ -256,6 +264,7 @@ class VoiceLoop(
         val level = if (speechFrames >= MIN_LEVEL_FRAMES) speechDbSum / speechFrames else null
         // Up quickly, down slowly: one question from a distance shouldn't open the gate to the room.
         level?.let { l -> userDb = if (userDb.isNaN()) l else if (l > userDb) (userDb + l) / 2 else userDb * 0.85 + l * 0.15 }
+        if (nearDb.isNaN()) nearDb = level ?: Double.NaN
         floorDb = -60.0
         bargeRun = 0
         bargeMiss = 0
@@ -304,7 +313,7 @@ class VoiceLoop(
         if (p < 0.2f) floorDb = floorDb * 0.95 + db * 0.05
         val sinceSpeakMs = if (speakStartNs == 0L) Long.MAX_VALUE else (System.nanoTime() - speakStartNs) / 1_000_000
         val echoGate = floorDb + if (_state.value == VoiceState.SPEAKING && sinceSpeakMs < 500) 30 else 14
-        val nearGate = if (userDb.isNaN()) Double.NEGATIVE_INFINITY else userDb - NEAR_MARGIN_DB
+        val nearGate = if (nearDb.isNaN()) Double.NEGATIVE_INFINITY else nearDb - NEAR_MARGIN_DB
         val gate = max(echoGate, nearGate)
         if (p > 0.6f && db > gate) {
             bargeRun++
@@ -313,7 +322,7 @@ class VoiceLoop(
             bargeRun = 0
         }
         if (bargeRun * FRAME_MS >= BARGE_IN_MS) {
-            Log.i(TAG, "Barge-in at %.0f dBFS (echo floor %.0f, your questions %.0f)".format(db, floorDb, userDb))
+            Log.i(TAG, "Barge-in at %.0f dBFS (echo floor %.0f, speaker %.0f)".format(db, floorDb, nearDb))
             bargeIn()
         }
     }
@@ -343,6 +352,8 @@ class VoiceLoop(
         const val TAP_GRACE_MS = 1500L
         /** Barge-in must come within this many dB of how loud the user's questions are. */
         const val NEAR_MARGIN_DB = 10.0
+        /** While listening, speech more than this far below the speaker's level is the room. */
+        const val LISTEN_MARGIN_DB = 15.0
         /** Speech frames (32 ms) needed before a turn's loudness counts. */
         const val MIN_LEVEL_FRAMES = 10
         const val NO_SPEECH_MS = 7000L
