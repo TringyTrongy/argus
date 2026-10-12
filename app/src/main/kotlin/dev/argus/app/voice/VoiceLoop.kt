@@ -83,6 +83,14 @@ class VoiceLoop(
     private var bargeRun = 0
     private var bargeMiss = 0
     private var speakStartNs = 0L
+    /**
+     * How loud the user's own questions reach the mic, in dBFS, smoothed over turns (NaN until the
+     * first). Barge-in needs speech near that level: someone talking across the room is quieter
+     * than the person holding the phone, and in a busy room they kept cutting Argus off.
+     */
+    @Volatile private var userDb = Double.NaN
+    private var speechDbSum = 0.0
+    private var speechFrames = 0
     @Volatile private var replyId: String? = null
     /** When listening last ended on its own, for telling a late "I'm done" tap from a stop. */
     @Volatile private var endpointNs = 0L
@@ -178,7 +186,7 @@ class VoiceLoop(
                 preRoll.addLast(frame)
                 if (preRoll.size > PRE_ROLL_FRAMES) preRoll.removeFirst()
                 when (_state.value) {
-                    VoiceState.LISTENING -> listen(frame, p)
+                    VoiceState.LISTENING -> listen(frame, p, db)
                     VoiceState.THINKING, VoiceState.SPEAKING -> watchForBargeIn(p, db)
                     VoiceState.IDLE -> Unit
                 }
@@ -204,13 +212,19 @@ class VoiceLoop(
         heardSpeech = preRoll.isNotEmpty()
         speechRun = 0
         silenceMs = 0
+        speechDbSum = 0.0
+        speechFrames = 0
         endRequested = false
         _partial.value = ""
         _state.value = VoiceState.LISTENING
     }
 
-    private fun listen(frame: FloatArray, p: Float) {
+    private fun listen(frame: FloatArray, p: Float, db: Double) {
         stream?.push(frame)
+        if (p > 0.5f) {
+            speechDbSum += db
+            speechFrames++
+        }
         speechRun = if (p > 0.5f) speechRun + 1 else 0
         if (speechRun >= 3) quiet = false
         if (speechRun >= 3) heardSpeech = true
@@ -239,6 +253,9 @@ class VoiceLoop(
         }
         _partial.value = ""
         _state.value = VoiceState.THINKING
+        val level = if (speechFrames >= MIN_LEVEL_FRAMES) speechDbSum / speechFrames else null
+        // Up quickly, down slowly: one question from a distance shouldn't open the gate to the room.
+        level?.let { l -> userDb = if (userDb.isNaN()) l else if (l > userDb) (userDb + l) / 2 else userDb * 0.85 + l * 0.15 }
         floorDb = -60.0
         bargeRun = 0
         bargeMiss = 0
@@ -253,8 +270,8 @@ class VoiceLoop(
                 speakStartNs = System.nanoTime()
                 if (sessionOpen) _state.value = VoiceState.SPEAKING
                 replyId?.let { id -> assistant.annotate(id) { it.copy(spokenMs = spoken) } }
-                Log.i(TAG, "Voice turn: heard %.0f ms, first text to speak %s ms, first audio %.0f ms after speech end"
-                    .format(heard ?: 0.0, firstTextMs?.let { "%.0f".format(it) } ?: "-", spoken))
+                Log.i(TAG, "Voice turn: heard %.0f ms, first text to speak %s ms, first audio %.0f ms after speech end; speech %s dBFS"
+                    .format(heard ?: 0.0, firstTextMs?.let { "%.0f".format(it) } ?: "-", spoken, level?.let { "%.0f".format(it) } ?: "-"))
             },
             onFinished = { endSession() },
         )
@@ -286,18 +303,22 @@ class VoiceLoop(
     private fun watchForBargeIn(p: Float, db: Double) {
         if (p < 0.2f) floorDb = floorDb * 0.95 + db * 0.05
         val sinceSpeakMs = if (speakStartNs == 0L) Long.MAX_VALUE else (System.nanoTime() - speakStartNs) / 1_000_000
-        val gate = floorDb + if (_state.value == VoiceState.SPEAKING && sinceSpeakMs < 500) 30 else 14
+        val echoGate = floorDb + if (_state.value == VoiceState.SPEAKING && sinceSpeakMs < 500) 30 else 14
+        val nearGate = if (userDb.isNaN()) Double.NEGATIVE_INFINITY else userDb - NEAR_MARGIN_DB
+        val gate = max(echoGate, nearGate)
         if (p > 0.6f && db > gate) {
             bargeRun++
             bargeMiss = 0
         } else if (++bargeMiss > 1) {
             bargeRun = 0
         }
-        if (bargeRun * FRAME_MS >= BARGE_IN_MS) bargeIn()
+        if (bargeRun * FRAME_MS >= BARGE_IN_MS) {
+            Log.i(TAG, "Barge-in at %.0f dBFS (echo floor %.0f, your questions %.0f)".format(db, floorDb, userDb))
+            bargeIn()
+        }
     }
 
     private fun bargeIn() {
-        Log.i(TAG, "Barge-in")
         val speaker = out
         out = null
         val spokenChars = speaker?.stop() ?: 0
@@ -320,6 +341,10 @@ class VoiceLoop(
         const val PRE_ROLL_FRAMES = 16 // about half a second
         const val BARGE_IN_MS = 200
         const val TAP_GRACE_MS = 1500L
+        /** Barge-in must come within this many dB of how loud the user's questions are. */
+        const val NEAR_MARGIN_DB = 10.0
+        /** Speech frames (32 ms) needed before a turn's loudness counts. */
+        const val MIN_LEVEL_FRAMES = 10
         const val NO_SPEECH_MS = 7000L
         const val WAKE_NO_SPEECH_MS = 3000L
         const val MAX_UTTERANCE_MS = 30_000L

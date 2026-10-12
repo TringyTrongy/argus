@@ -20,7 +20,10 @@ if (-not (Test-Path $archive)) {
     Write-Host "download $url"
     Invoke-WebRequest -Uri $url -OutFile $archive
 }
-Write-Host "sha256 $((Get-FileHash $archive -Algorithm SHA256).Hash)  (record it in CLAUDE.md on first fetch)"
+# Pinned on the first fetch (2026-10-12).
+$sha = "F170013B4716E41B62B9BFD809687C207CEF798EF9BC6534D524E17AF9B6561A"
+$got = (Get-FileHash $archive -Algorithm SHA256).Hash
+if ($got -ne $sha) { Remove-Item $archive; throw "SHA-256 mismatch for $name.tar.bz2: $got" }
 tar -xjf $archive -C $dl
 $src = Join-Path $dl $name
 
@@ -38,9 +41,13 @@ Copy-Item (Join-Path $src "tokens.txt") (Join-Path $out "tokens.txt") -Force
 
 $bpe = Join-Path $src "bpe.model"
 $tag = ($Phrase -replace "\s+", "_")
-$py = "import sentencepiece as s, sys; sp = s.SentencePieceProcessor(model_file=sys.argv[1]); print(' '.join(sp.encode(sys.argv[2], out_type=str)) + ' #' + sys.argv[3] + ' @' + sys.argv[4])"
-$line = & python -I -c $py $bpe $Phrase $Threshold $tag
+# Python writes the file itself, as UTF-8 without a BOM: the BPE units start with U+2581, which
+# PowerShell 5.1 mangles both when reading python's stdout and when writing ASCII.
+$kw = Join-Path $out "keywords.txt"
+$py = "import sentencepiece as s, sys; sp = s.SentencePieceProcessor(model_file=sys.argv[1]); line = ' '.join(sp.encode(sys.argv[2], out_type=str)) + ' #' + sys.argv[3] + ' @' + sys.argv[4]; open(sys.argv[5], 'w', encoding='utf-8', newline='\n').write(line + '\n')"
+# -P, not -I: -I also hides the user site-packages where pip puts sentencepiece.
+& python -E -P -c $py $bpe $Phrase $Threshold $tag $kw
 if ($LASTEXITCODE -ne 0) { throw "Tokenising failed; install sentencepiece: python -m pip install sentencepiece" }
-Set-Content -Path (Join-Path $out "keywords.txt") -Value $line -Encoding ascii
+$line = [System.IO.File]::ReadAllText($kw, [System.Text.Encoding]::UTF8).Trim()
 Write-Host "keywords.txt: $line"
 Write-Host "Done: $out"

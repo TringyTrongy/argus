@@ -13,7 +13,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 
 /*
@@ -112,19 +111,23 @@ private val DarkArgus = ArgusColors(hole = Color(0xFF3A3936), holeLit = Color(0x
 
 val LocalArgusColors = staticCompositionLocalOf { LightArgus }
 
-/** Material's type scale in the platform sans, set slightly tight like a Braun grotesque. */
+/**
+ * Material's type scale in the platform sans, set slightly tight like a Braun grotesque.
+ * Tracking stays in sp like Material's own: text fields animate their label between styles, and
+ * Compose can't interpolate em against sp (it crashed Settings on the phone).
+ */
 private val ArgusTypography = Typography().run {
     copy(
-        titleLarge = titleLarge.copy(fontWeight = FontWeight.Medium, letterSpacing = (-0.01).em),
-        bodyLarge = bodyLarge.copy(letterSpacing = 0.005.em),
-        labelLarge = labelLarge.copy(letterSpacing = 0.01.em),
-        labelSmall = labelSmall.copy(letterSpacing = 0.03.em),
+        titleLarge = titleLarge.copy(fontWeight = FontWeight.Medium, letterSpacing = (-0.22).sp), // -0.01 em at 22 sp
+        bodyLarge = bodyLarge.copy(letterSpacing = 0.08.sp), // 0.005 em at 16 sp
+        labelLarge = labelLarge.copy(letterSpacing = 0.14.sp), // 0.01 em at 14 sp
+        labelSmall = labelSmall.copy(letterSpacing = 0.33.sp), // 0.03 em at 11 sp
     )
 }
 
 /** The latest answer: titleLarge's size with a reading line height, regular weight. */
 val Typography.answer: TextStyle
-    get() = titleLarge.copy(fontWeight = FontWeight.Normal, lineHeight = 30.sp, letterSpacing = (-0.005).em)
+    get() = titleLarge.copy(fontWeight = FontWeight.Normal, lineHeight = 30.sp, letterSpacing = (-0.11).sp)
 
 @Composable
 fun ArgusTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {

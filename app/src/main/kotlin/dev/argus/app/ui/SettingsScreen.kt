@@ -1,5 +1,10 @@
 package dev.argus.app.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Switch
+import dev.argus.app.voice.WakeState
 import android.app.role.RoleManager
 import android.content.Intent
 import android.provider.Settings
@@ -89,6 +94,34 @@ fun SettingsScreen(vm: ConversationViewModel, onBack: () -> Unit, onSetup: () ->
                             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                }
+                // "Hey Argus" lives here too, not only in the setup checklist, where it was hard to find.
+                val wakeOn by vm.wakeWordEnabled.collectAsStateWithLifecycle()
+                val wakeState by vm.wakeState.collectAsStateWithLifecycle()
+                val mic = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 64.dp)
+                        .toggleable(value = wakeOn, enabled = mic, role = Role.Switch, onValueChange = vm::setWakeWord)
+                        .padding(horizontal = 24.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.setup_wake), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+                        Text(
+                            stringResource(
+                                when {
+                                    wakeOn && wakeState == WakeState.MISSING_MODEL -> R.string.setup_wake_missing
+                                    !holder -> R.string.setup_wake_needs_assistant
+                                    else -> R.string.setup_wake_detail
+                                },
+                            ),
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.width(16.dp))
+                    Switch(checked = wakeOn, onCheckedChange = null, enabled = mic)
                 }
             }
             Row(
