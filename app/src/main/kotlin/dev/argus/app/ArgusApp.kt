@@ -1,7 +1,10 @@
 package dev.argus.app
 
 import android.app.Application
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Bundle
 import dev.argus.app.assist.ArgusInteractionService
 import dev.argus.app.chat.Activity
@@ -82,6 +85,17 @@ class AppGraph(context: Context) {
         scope.launch {
             assistant.activity.collect { if (it == Activity.IDLE && voice.state.value == VoiceState.IDLE) engine.maybeSwap() }
         }
+        // So is the screen going off: nobody is waiting on the model. Right after a restart the old
+        // process's memory isn't back yet and AUTO picks E2B; this moves up to E4B once it is.
+        context.registerReceiver(
+            object : BroadcastReceiver() {
+                override fun onReceive(c: Context, i: Intent) {
+                    if (assistant.activity.value == Activity.IDLE && voice.state.value == VoiceState.IDLE) engine.maybeSwap()
+                }
+            },
+            IntentFilter(Intent.ACTION_SCREEN_OFF),
+            Context.RECEIVER_NOT_EXPORTED,
+        )
     }
 }
 

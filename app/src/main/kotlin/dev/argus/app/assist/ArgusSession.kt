@@ -33,10 +33,13 @@ import dev.argus.app.graph
 import dev.argus.app.ui.ConversationViewModel
 import dev.argus.app.ui.theme.ArgusTheme
 import dev.argus.app.voice.VoiceState
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * One power-button long press: an overlay over whatever is on screen. It starts listening at once,
- * and every question asked here carries the screenshot and the on-screen text.
+ * and the first question asked here carries the screenshot and the on-screen text. Follow-ups build
+ * on that answer: on the phone, resending the screen added ~300 tokens and ~0.5 s to every turn, and
+ * the model answered even "Hello" with a description of the screen.
  */
 class ArgusSession(context: Context) : VoiceInteractionSession(context), LifecycleOwner, SavedStateRegistryOwner, ViewModelStoreOwner {
 
@@ -92,7 +95,11 @@ class ArgusSession(context: Context) : VoiceInteractionSession(context), Lifecyc
         screenText = null
         screenAttached.value = false
         startTurns.value = g.store.current.value.turns.size
-        val provider = { ScreenContext(screenshot, screenText).takeIf { it.screenshot != null || it.text != null } }
+        val sent = AtomicBoolean(false)
+        val provider = provider@{
+            if (sent.get()) return@provider null
+            ScreenContext(screenshot, screenText).takeIf { it.screenshot != null || it.text != null }?.also { sent.set(true) }
+        }
         g.voice.screenContext = provider
         vm.screenContext = provider
         lifecycleRegistry.currentState = Lifecycle.State.RESUMED

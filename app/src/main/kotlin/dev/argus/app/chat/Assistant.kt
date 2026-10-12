@@ -131,10 +131,14 @@ class Assistant(
                 }
                 val parts = buildList {
                     // Screenshots come with their text, so the image can be cheap (70 tokens matched 280 in the
-                    // M1 bench at a third of the latency); a photo has only the image to go on.
-                    imageFile?.let { add(Part.ImageFile(it, visualBudget = if (screenText != null) 70 else 280)) }
+                    // M1 bench at a third of the latency). A photo, or a screen that exposes little text (Chrome's
+                    // feed gave 103 characters of button labels on the phone), has only the image to go on.
+                    val textCarries = (screenText?.length ?: 0) >= RICH_SCREEN_TEXT_CHARS
+                    imageFile?.let { add(Part.ImageFile(it, visualBudget = if (textCarries) 70 else 280)) }
                     val body = when {
-                        screenText != null -> "Text on the user's screen:\n$screenText\n\nQuestion: $question"
+                        screenText != null ->
+                            "The user opened you over this screen (screenshot attached). Use it only if the question is about it.\n" +
+                                "Text on the screen:\n$screenText\n\nQuestion: $question"
                         else -> question
                     }
                     val full = listOfNotNull(preface, body.ifEmpty { null }).joinToString("\n\n")
@@ -355,6 +359,8 @@ class Assistant(
         const val TAG = "Argus"
         const val CHECKING = "Checking the web."
         const val CHAT_MAX_AGE_MS = 60 * 60 * 1000L
+        /** Below this much screen text, the screenshot carries the content and gets the full image budget. */
+        const val RICH_SCREEN_TEXT_CHARS = 300
         val gson = com.google.gson.Gson()
 
         /** One argument only: small models pass single-argument calls far more reliably (research §7). */
