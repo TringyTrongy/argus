@@ -90,7 +90,8 @@ class PageReader(private val context: Context, private val network: NetworkTrack
         const val TIMEOUT_MS = 7_000L
         const val SETTLE_MS = 400L
         const val MIN_CHARS = 200
-        const val MAX_CHARS = 3_000
+        /** About 650 tokens: with the results and the answer it stays under the model's safe context (Assistant.SAFE_CONTEXT_TOKENS). */
+        const val MAX_CHARS = 2_400
 
         /**
          * The smallest block that holds at least 80% of the page's paragraph text (the article, not

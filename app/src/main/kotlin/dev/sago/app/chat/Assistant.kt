@@ -155,9 +155,7 @@ class Assistant(
                     return@launch
                 }
                 // A model still loading (first start, or a swap): wait for it rather than drop the question.
-                if (engine.state.value is EngineState.Loading) {
-                    withTimeoutOrNull(LOAD_WAIT_MS) { engine.state.first { it !is EngineState.Loading } }
-                }
+                awaitModel()
                 if (screen == null && image == null && dev.sago.app.device.Commands.namesScreen(text)) {
                     val say = "I can't see your screen from here. Turn on screen control in my settings, or long-press the power button over the app and ask again."
                     store.updateTurn(reply.id, persist = true) { it.copy(text = say, status = TurnStatus.DONE) }
@@ -256,7 +254,11 @@ class Assistant(
                     hooks?.onDelta?.invoke(delta)
                 }
                 if (stopRequested) throw IllegalStateException("retracted")
-                val first = engine.run { e -> chatFor(e, prior).send(parts, onText) }
+                val first = engine.run { e ->
+                    chatFor(e, prior, need = estimate(parts) + MAX_OUTPUT_TOKENS)
+                        .also { c -> if (debuggable) Log.i(TAG, "Turn starts at ${tokensIn(c)} tokens of context, needs about ${estimate(parts) + MAX_OUTPUT_TOKENS}") }
+                        .send(parts, onText)
+                }
                 var result = first
                 // The model asked to search or to read a result's page: do it and hand the outcome back, at most three times.
                 var rounds = 0
@@ -269,10 +271,13 @@ class Assistant(
                         val target = n?.let { results.getOrNull(it - 1) }
                         val page = target?.url?.let { search.read(it) }
                         if (page != null) searches++
+                        // As much of the page as the conversation has room for (see SAFE_CONTEXT_TOKENS).
+                        val fits = (engine.run { roomLeft() } - TOOL_OVERHEAD_TOKENS) * CHARS_PER_TOKEN
                         val response = when {
                             target == null -> mapOf("error" to "There is no result number $n. Answer from the results you have.")
                             page == null -> mapOf("error" to "That page could not be read. Answer from the snippets you have.")
-                            else -> mapOf("source" to target.site, "title" to page.title, "text" to page.text)
+                            fits < MIN_PAGE_CHARS -> mapOf("error" to "There is no room left to read the page. Answer from the snippets you have.")
+                            else -> mapOf("source" to target.site, "title" to page.title, "text" to page.text.take(fits))
                         }
                         result = engine.run { checkNotNull(chat).sendToolResults(listOf(READ_PAGE.name to gson.toJson(response)), onText) }
                         continue
@@ -284,7 +289,8 @@ class Assistant(
                             results = o.results
                             lastSearch = System.currentTimeMillis() to o.results
                             readUrls.clear()
-                            mapOf("results" to SearchService.format(o.results), "source" to o.provider)
+                            val fits = (engine.run { roomLeft() } - TOOL_OVERHEAD_TOKENS) * CHARS_PER_TOKEN
+                            mapOf("results" to SearchService.format(o.results).take(fits.coerceAtLeast(MIN_PAGE_CHARS)), "source" to o.provider)
                         }
                         is SearchService.Outcome.Unavailable -> {
                             offline = true
@@ -430,7 +436,7 @@ class Assistant(
 
     /** Which numbered element of [outline] the user meant: one short greedy answer from a throwaway conversation. */
     private suspend fun pickElement(said: String, outline: String): Int? {
-        if (engine.state.value is EngineState.Loading) withTimeoutOrNull(LOAD_WAIT_MS) { engine.state.first { it !is EngineState.Loading } }
+        awaitModel()
         if (engine.state.value !is EngineState.Ready) return null
         val answer = runCatching {
             engine.run { e ->
@@ -505,32 +511,72 @@ class Assistant(
         }
     }
 
-    /** Returns the model conversation for [prior], restoring its text history when needed. Engine thread only. */
-    private fun chatFor(e: dev.sago.core.llm.LlmEngine, prior: Conversation): LlmChat {
+    /**
+     * Returns the model conversation for [prior] with room for [need] more tokens (the turn's question,
+     * whatever comes with it, and the answer) under [SAFE_CONTEXT_TOKENS], restoring as much of its
+     * text history as fits when it has to start a new one. Engine thread only.
+     */
+    private fun chatFor(e: dev.sago.core.llm.LlmEngine, prior: Conversation, need: Int = TYPICAL_TURN_TOKENS): LlmChat {
         val current = chat
         // The system prompt carries the date and time, so an old conversation is rebuilt (from history).
         val fresh = System.currentTimeMillis() - chatCreatedAt < CHAT_MAX_AGE_MS
         val reusable = current != null && fresh && chatFor == prior.id && chatGeneration == engine.generation && chatSearch == search.configured &&
-            runCatching { current.tokenCount() }.getOrDefault(Int.MAX_VALUE) < CONTEXT_REFRESH_TOKENS
+            tokensIn(current) + need <= SAFE_CONTEXT_TOKENS
         if (reusable) return current!!
         dropChat()
-        val created = e.newChat(
-            ChatSpec(
-                systemPrompt = Prompts.system(canSearch = search.configured),
-                temperature = 0.7,
-                topK = 40,
-                maxOutputTokens = MAX_OUTPUT_TOKENS,
-                tools = if (search.configured) listOf(WEB_SEARCH, READ_PAGE) else emptyList(),
-                history = historyOf(prior),
-                prefillOnCreate = true,
-            ),
-        )
-        chat = created
-        chatFor = prior.id
-        chatGeneration = engine.generation
-        chatSearch = search.configured
-        chatCreatedAt = System.currentTimeMillis()
-        return created
+        var history = minOf(HISTORY_TOKENS, SAFE_CONTEXT_TOKENS - BASE_TOKENS - need)
+        while (true) {
+            val created = e.newChat(
+                ChatSpec(
+                    systemPrompt = Prompts.system(canSearch = search.configured),
+                    temperature = 0.7,
+                    topK = 40,
+                    maxOutputTokens = MAX_OUTPUT_TOKENS,
+                    tools = if (search.configured) listOf(WEB_SEARCH, READ_PAGE) else emptyList(),
+                    history = historyOf(prior, history),
+                    prefillOnCreate = true,
+                ),
+            )
+            val over = tokensIn(created) + need - SAFE_CONTEXT_TOKENS
+            // The estimate of the history was short: once more with less (or none).
+            if (over > 0 && history > 0) {
+                Log.i(TAG, "New conversation $over tokens over the budget; keeping less history")
+                created.close()
+                history = if (history > over + 100) history - over - 100 else 0
+                continue
+            }
+            chat = created
+            chatFor = prior.id
+            chatGeneration = engine.generation
+            chatSearch = search.configured
+            chatCreatedAt = System.currentTimeMillis()
+            return created
+        }
+    }
+
+    /**
+     * Waits out a model load or swap. A swap passes through Unloaded on its way to Loading: a question
+     * that came in at that moment on the phone failed with "The model isn't ready yet".
+     */
+    private suspend fun awaitModel() {
+        fun busy(s: EngineState) = s is EngineState.Loading || s is EngineState.Unloaded
+        // Unloaded for memory, say: a question is reason enough to load it again.
+        if (engine.state.value is EngineState.Unloaded) engine.ensureLoaded()
+        if (busy(engine.state.value)) withTimeoutOrNull(LOAD_WAIT_MS) { engine.state.first { !busy(it) } }
+    }
+
+    private fun tokensIn(c: LlmChat): Int = runCatching { c.tokenCount() }.getOrDefault(SAFE_CONTEXT_TOKENS)
+
+    /** Tokens the open conversation can still take in, keeping room for the answer. Engine thread only. */
+    private fun roomLeft(): Int = chat?.let { SAFE_CONTEXT_TOKENS - MAX_OUTPUT_TOKENS - tokensIn(it) } ?: 0
+
+    /** Roughly what [parts] take in the context: about 3.5 characters a token, generously, plus each image's budget. */
+    private fun estimate(parts: List<Part>): Int = parts.sumOf { p ->
+        when (p) {
+            is Part.Text -> (p.text.length / 3.5).toInt() + 12
+            is Part.ImageFile -> (p.visualBudget ?: 280) + 16
+            is Part.AudioFile -> 300
+        }
     }
 
     private fun dropChat() {
@@ -539,11 +585,11 @@ class Assistant(
         chatFor = null
     }
 
-    /** The most recent finished turns that fit the history budget, as text (images become a note). */
-    private fun historyOf(c: Conversation): List<HistoryMessage> {
+    /** The most recent finished turns that fit in [maxTokens], as text (images become a note). */
+    private fun historyOf(c: Conversation, maxTokens: Int = HISTORY_TOKENS): List<HistoryMessage> {
         val usable = c.turns.filter { it.status != TurnStatus.FAILED && (it.text.isNotBlank() || it.imagePath != null) }
         val picked = ArrayDeque<HistoryMessage>()
-        var chars = 0
+        var tokens = 0
         for (t in usable.asReversed()) {
             val text = buildString {
                 if (t.screenText != null) append("[The user asked about their screen.] ")
@@ -552,8 +598,10 @@ class Assistant(
                 if (t.status == TurnStatus.INTERRUPTED && spoken != null) append(t.text.take(spoken)).append(" [interrupted]")
                 else append(t.text)
             }
-            if (chars + text.length > HISTORY_CHARS) break
-            chars += text.length
+            // About 4 characters a token, and each message's turn markers cost a few more.
+            val cost = text.length / 4 + MESSAGE_TOKENS
+            if (tokens + cost > maxTokens) break
+            tokens += cost
             picked.addFirst(HistoryMessage(fromUser = t.speaker == Speaker.USER, text = text))
         }
         // Gemma's template expects the history to start with a user turn.
@@ -629,17 +677,28 @@ class Assistant(
                 "recent releases, opening hours. Use it whenever the answer may have changed since your knowledge cutoff.",
             params = listOf(ToolSpec.Param("query", "string", "A short web search query, under 12 words")),
         )
-        const val MAX_OUTPUT_TOKENS = 512
+        /** A spoken answer of up to five sentences is about 150 tokens. */
+        const val MAX_OUTPUT_TOKENS = 256
         const val MAX_IMAGE_EDGE = 1024
-        /** Engine context is 4096 tokens; start a fresh conversation (with trimmed history) before it fills. */
-        const val CONTEXT_REFRESH_TOKENS = 3000
         /**
-         * History prefilled into a new model conversation. At 6,000 characters (about 2,200 tokens with
-         * the system prompt and tools) E4B dropped characters from what it copied out of search results
-         * ("Android 17" -> "Android 7", "25 basis points to 5.75" -> "2 ... 5.7"), with MTP on or off and
-         * greedy or sampled; at 1,500-1,800 tokens it was right every time, and stayed right as later
-         * turns took the conversation past 2,500. A first prefill past about 2,048 tokens is the suspect.
+         * The whole conversation, answer included, stays under this. Past 2,048 tokens E4B on the GPU
+         * drops digits and words: "15% of 240 is 0" at 2,042 tokens and "1113.1" at 2,149 in a live chat;
+         * on padded prompts, right at 1,779 tokens and wrong from 2,058 on, with MTP on or off (LiteRT-LM
+         * 0.18.0, maxNumTokens 4096). Earlier "Android 17" -> "Android 7" was the same thing.
          */
-        const val HISTORY_CHARS = 3500
+        const val SAFE_CONTEXT_TOKENS = 1990
+        /** The longest history a new conversation starts with: a few exchanges. */
+        const val HISTORY_TOKENS = 700
+        /** System prompt and tools, about 500 tokens on the phone, before any history. */
+        const val BASE_TOKENS = 520
+        /** Room kept free between turns, for a typical next question and its answer. */
+        const val TYPICAL_TURN_TOKENS = 400
+        /** Gemma's turn markers around each history message. */
+        const val MESSAGE_TOKENS = 6
+        /** A tool result's wrapping (name, JSON keys, source, title). */
+        const val TOOL_OVERHEAD_TOKENS = 60
+        /** Conservative for web text, so what is cut to fit does fit. */
+        const val CHARS_PER_TOKEN = 3
+        const val MIN_PAGE_CHARS = 300
     }
 }
