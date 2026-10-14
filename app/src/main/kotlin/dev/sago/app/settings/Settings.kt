@@ -17,7 +17,7 @@ enum class HistoryMode {
 enum class ModelChoice(val label: String) { AUTO("Automatic"), E2B("Gemma 4 E2B"), E4B("Gemma 4 E4B") }
 
 /** Which web search provider web_search uses first; the other is the fallback when it has a key. */
-enum class SearchProvider(val label: String) { EXA("Exa"), BRAVE("Brave Search"), OFF("Off") }
+enum class SearchProvider(val label: String) { FREE("DuckDuckGo"), EXA("Exa"), BRAVE("Brave Search"), OFF("Off") }
 
 /** User preferences, persisted in SharedPreferences and exposed as flows. */
 class Settings(context: Context) {
@@ -29,7 +29,7 @@ class Settings(context: Context) {
     private val _model = MutableStateFlow(enumPref(KEY_MODEL, ModelChoice.AUTO))
     val model: StateFlow<ModelChoice> = _model.asStateFlow()
 
-    private val _searchProvider = MutableStateFlow(enumPref(KEY_SEARCH, SearchProvider.EXA))
+    private val _searchProvider = MutableStateFlow(enumPref(KEY_SEARCH, SearchProvider.FREE))
     val searchProvider: StateFlow<SearchProvider> = _searchProvider.asStateFlow()
 
     fun setSearchProvider(p: SearchProvider) {
@@ -44,6 +44,11 @@ class Settings(context: Context) {
     var braveKey: String
         get() = prefs.getString(KEY_BRAVE, "").orEmpty()
         set(value) = prefs.edit().putString(KEY_BRAVE, value.trim()).apply()
+
+    /** Where "what's the weather?" is about when no place is named. */
+    var homeCity: String
+        get() = prefs.getString(KEY_HOME_CITY, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_HOME_CITY, value.trim()).apply()
 
     private val _wakeWord = MutableStateFlow(prefs.getBoolean(KEY_WAKE, false))
     /** "Hey Sago" listens all the time while on. Off by default: it costs battery and can false-trigger. */
@@ -94,6 +99,7 @@ class Settings(context: Context) {
         const val KEY_SETUP = "setup_done"
         const val KEY_EXA = "exa_key"
         const val KEY_BRAVE = "brave_key"
+        const val KEY_HOME_CITY = "home_city"
         const val KEY_VOICE = "voice"
     }
 }

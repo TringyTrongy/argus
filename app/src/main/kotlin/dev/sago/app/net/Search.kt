@@ -3,6 +3,7 @@ package dev.sago.app.net
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.util.Log
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import dev.sago.app.settings.SearchProvider
@@ -72,6 +73,52 @@ class BraveSearch(private val key: String) : SearchBackend {
 }
 
 /**
+ * DuckDuckGo's plain-HTML results page (the one it serves to browsers without JavaScript): no key,
+ * one GET, about 0.8-1.1 s from the PC. Sago names itself in the User-Agent rather than posing as a
+ * browser. A quick second query got DuckDuckGo's "anomaly" page (HTTP 202), so it is asked at most
+ * once per question and its results are cached like the others.
+ */
+class DuckDuckGoSearch : SearchBackend {
+    override val name = "DuckDuckGo"
+
+    override suspend fun search(query: String, recency: Recency?): List<SearchResult> {
+        val df = when (recency) {
+            Recency.DAY -> "d"
+            Recency.WEEK -> "w"
+            Recency.MONTH -> "m"
+            Recency.YEAR -> "y"
+            null -> null
+        }
+        val url = buildString {
+            append("https://html.duckduckgo.com/html/?q=").append(URLEncoder.encode(query, "UTF-8"))
+            df?.let { append("&df=").append(it) }
+        }
+        val page = Http.getText(url, mapOf("User-Agent" to USER_AGENT, "Accept" to "text/html"))
+        return parse(page)
+    }
+
+    companion object {
+        const val USER_AGENT = "Sago/0.1 (Android; on-device voice assistant)"
+        private val RESULT = Regex("""class="result results_links""")
+        private val TITLE = Regex("""class="result__a"[^>]*>(.*?)</a>""", RegexOption.DOT_MATCHES_ALL)
+        private val LINK = Regex("""class="result__a"[^>]*href="([^"]+)"|href="([^"]+)"[^>]*class="result__a"""")
+        private val SNIPPET = Regex("""class="result__snippet"[^>]*>(.*?)</a>""", RegexOption.DOT_MATCHES_ALL)
+        private val TARGET = Regex("""[?&]uddg=([^&]+)""")
+
+        /** The results on a DuckDuckGo HTML page; ads (y.js links) are skipped. */
+        fun parse(page: String): List<SearchResult> = page.split(RESULT).drop(1).mapNotNull { block ->
+            val title = TITLE.find(block)?.groupValues?.get(1)?.let(::text) ?: return@mapNotNull null
+            val href = LINK.find(block)?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() } ?: return@mapNotNull null
+            val target = TARGET.find(href)?.groupValues?.get(1)?.let { java.net.URLDecoder.decode(it, "UTF-8") } ?: href
+            if ("duckduckgo.com/y.js" in target) return@mapNotNull null
+            SearchResult(title, host(target), null, SNIPPET.find(block)?.groupValues?.get(1)?.let(::text).orEmpty())
+        }.take(8)
+
+        private fun text(html: String) = android.text.Html.fromHtml(html, android.text.Html.FROM_HTML_MODE_LEGACY).toString().trim()
+    }
+}
+
+/**
  * The search Sago runs: the chosen provider first, the other as fallback, a short in-memory cache,
  * and every request counted by [NetworkTracker] so the online lamp is lit while it runs.
  */
@@ -86,8 +133,24 @@ class SearchService(private val context: Context, private val settings: Settings
 
     val configured: Boolean get() = backends().isNotEmpty()
 
-    suspend fun search(query: String, recency: Recency?): Outcome {
-        val key = "$query|$recency"
+    /** Free sources for common fresh facts, tried before any search engine. */
+    private val facts: List<FactSource> = listOf(
+        OfficeholderSource(),
+        WeatherSource { settings.homeCity },
+        MoneySource(),
+        NewsSource(),
+    )
+
+    /** A free source knows this kind of question (money, weather, officeholders, news): worth looking up. */
+    fun hasFactSource(question: String): Boolean = facts.any { it.handles(question) }
+
+    /**
+     * Fresh facts for [question]: a free source that knows the kind of question first, then the
+     * search engines with [query]. The model's own web_search calls pass only a query, which then
+     * serves as the question too.
+     */
+    suspend fun search(query: String, recency: Recency?, question: String = query): Outcome {
+        val key = "$question|$query|$recency"
         synchronized(cache) {
             cache[key]?.let { (at, found) -> if (System.currentTimeMillis() - at < CACHE_MS) return found }
         }
@@ -95,17 +158,24 @@ class SearchService(private val context: Context, private val settings: Settings
         if (backends.isEmpty()) return Outcome.Unavailable("no search provider is set up")
         if (!online()) return Outcome.Unavailable("the phone is offline")
         var last = "search failed"
-        for (b in backends) {
+        val tries = facts.filter { it.handles(question) }.map { s -> s.name to suspend { s.lookup(question) } } +
+            backends.map { b -> b.name to suspend { b.search(query, recency) } }
+        for ((name, run) in tries) {
+            val t0 = System.nanoTime()
             try {
-                val results = network.track { b.search(query, recency) }
-                val found = Outcome.Found(results, b.name)
+                val results = network.track { run() }
+                Log.i(TAG, "Search: %s gave %d results in %.0f ms".format(name, results.size, (System.nanoTime() - t0) / 1e6))
+                // A free source with nothing to say hands over to the next; a search engine's answer stands.
+                if (results.isEmpty() && facts.any { it.name == name }) continue
+                val found = Outcome.Found(results, name)
                 synchronized(cache) {
                     cache[key] = System.currentTimeMillis() to found
                     if (cache.size > 32) cache.remove(cache.keys.first())
                 }
                 return found
             } catch (t: Throwable) {
-                last = "${b.name}: ${t.message ?: t::class.simpleName}"
+                last = "$name: ${t.message ?: t::class.simpleName}"
+                Log.w(TAG, "Search: $last after %.0f ms".format((System.nanoTime() - t0) / 1e6))
             }
         }
         return Outcome.Unavailable(last)
@@ -114,10 +184,13 @@ class SearchService(private val context: Context, private val settings: Settings
     private fun backends(): List<SearchBackend> {
         val exa = settings.exaKey.takeIf { it.isNotBlank() }?.let { ExaSearch(it) }
         val brave = settings.braveKey.takeIf { it.isNotBlank() }?.let { BraveSearch(it) }
+        // DuckDuckGo needs no key, so it is always there last: search works before any key is set.
+        val free = DuckDuckGoSearch()
         return when (settings.searchProvider.value) {
             SearchProvider.OFF -> emptyList()
-            SearchProvider.EXA -> listOfNotNull(exa, brave)
-            SearchProvider.BRAVE -> listOfNotNull(brave, exa)
+            SearchProvider.FREE -> listOf(free)
+            SearchProvider.EXA -> listOfNotNull(exa, brave, free)
+            SearchProvider.BRAVE -> listOfNotNull(brave, exa, free)
         }
     }
 
@@ -129,6 +202,7 @@ class SearchService(private val context: Context, private val settings: Settings
 
     companion object {
         private const val CACHE_MS = 10 * 60 * 1000L
+        private const val TAG = "Sago"
 
         /** Results as the model sees them: "[n] site · date · title: snippet", at most about 1,500 tokens. */
         fun format(results: List<SearchResult>): String = results.take(5).mapIndexed { i, r ->
@@ -137,29 +211,31 @@ class SearchService(private val context: Context, private val settings: Settings
     }
 }
 
-/** Minimal HTTPS JSON client with tight timeouts; only [SearchService] uses it. */
-private object Http {
+/** Minimal HTTPS client with tight timeouts; only [SearchService] and its sources use it. */
+internal object Http {
     private const val CONNECT_MS = 1500
     private const val READ_MS = 2500
 
-    suspend fun get(url: String, headers: Map<String, String>): JsonObject = call(url, "GET", null, headers)
+    suspend fun get(url: String, headers: Map<String, String>): JsonObject = JsonParser.parseString(call(url, "GET", null, headers)).asJsonObject
+    suspend fun getText(url: String, headers: Map<String, String>, readMs: Int = READ_MS): String = call(url, "GET", null, headers, readMs)
     suspend fun post(url: String, body: String, headers: Map<String, String>): JsonObject =
-        call(url, "POST", body, headers + ("Content-Type" to "application/json"))
+        JsonParser.parseString(call(url, "POST", body, headers + ("Content-Type" to "application/json"))).asJsonObject
 
-    private suspend fun call(url: String, method: String, body: String?, headers: Map<String, String>): JsonObject = withContext(Dispatchers.IO) {
+    private suspend fun call(url: String, method: String, body: String?, headers: Map<String, String>, readMs: Int = READ_MS): String = withContext(Dispatchers.IO) {
         val c = URI(url).toURL().openConnection() as HttpURLConnection
         try {
             c.requestMethod = method
             c.connectTimeout = CONNECT_MS
-            c.readTimeout = READ_MS
+            c.readTimeout = readMs
             headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
             if (body != null) {
                 c.doOutput = true
                 c.outputStream.use { it.write(body.toByteArray()) }
             }
             val code = c.responseCode
-            if (code !in 200..299) error("HTTP $code")
-            JsonParser.parseString(c.inputStream.bufferedReader().use { it.readText() }).asJsonObject
+            // DuckDuckGo answers 202 with a "too many requests" page instead of results.
+            if (code !in 200..201) error("HTTP $code")
+            c.inputStream.bufferedReader().use { it.readText() }
         } finally {
             c.disconnect()
         }

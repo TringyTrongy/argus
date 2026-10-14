@@ -181,12 +181,14 @@ fun SettingsScreen(vm: ConversationViewModel, onBack: () -> Unit, onSetup: () ->
                 )
                 for (p in SearchProvider.entries) {
                     val sub = when (p) {
+                        SearchProvider.FREE -> R.string.settings_search_free_sub
                         SearchProvider.EXA -> R.string.settings_search_exa_sub
                         SearchProvider.BRAVE -> R.string.settings_search_brave_sub
                         SearchProvider.OFF -> R.string.settings_search_off_sub
                     }
                     Choice(p.label, stringResource(sub), provider == p) { vm.setSearchProvider(p) }
                 }
+                TextSetting(stringResource(R.string.settings_home_city), stringResource(R.string.settings_home_city_sub), vm.homeCity) { vm.homeCity = it }
                 KeyField(stringResource(R.string.settings_exa_key), vm.exaKey) { vm.exaKey = it }
                 KeyField(stringResource(R.string.settings_brave_key), vm.braveKey) { vm.braveKey = it }
             }
@@ -233,6 +235,24 @@ private fun KeyField(label: String, initial: String, onSave: (String) -> Unit) {
         singleLine = true,
         visualTransformation = PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp),
+    )
+}
+
+/** A plain text setting, saved as it is typed. */
+@Composable
+private fun TextSetting(label: String, supporting: String, initial: String, onSave: (String) -> Unit) {
+    var value by rememberSaveable { mutableStateOf(initial) }
+    OutlinedTextField(
+        value = value,
+        onValueChange = {
+            value = it
+            onSave(it)
+        },
+        label = { Text(label) },
+        supportingText = { Text(supporting) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, autoCorrectEnabled = false),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp),
     )
 }

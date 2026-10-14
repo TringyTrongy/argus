@@ -58,6 +58,9 @@
     <string name="mark_offline">Couldn’t go online · may be out of date</string>
     <string name="settings_search">Web search</string>
     <string name="settings_search_sub">Only for facts that change. The lamp lights whenever Sago is online.</string>
+    <string name="settings_home_city">Home city</string>
+    <string name="settings_home_city_sub">For “what’s the weather?” when you don’t name a place</string>
+    <string name="settings_search_free_sub">No key needed; Sago reads DuckDuckGo’s results page</string>
     <string name="settings_search_exa_sub">Fast; free monthly credit, no card</string>
     <string name="settings_search_brave_sub">Independent index; needs a card</string>
     <string name="settings_search_off_sub">Never go online; answers may be out of date</string>

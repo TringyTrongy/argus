@@ -214,4 +214,7 @@ class ConversationViewModel(app: Application) : AndroidViewModel(app) {
     var braveKey: String
         get() = g.settings.braveKey
         set(value) { g.settings.braveKey = value }
+    var homeCity: String
+        get() = g.settings.homeCity
+        set(value) { g.settings.homeCity = value }
 }

@@ -59,6 +59,8 @@ class Assistant(
     private var chat: LlmChat? = null
     private var chatFor: String? = null
     private var chatGeneration = -1
+    /** Whether the model conversation offers web_search: only when a search key is set. */
+    private var chatSearch = false
     private var chatCreatedAt = 0L
 
     @Volatile private var stopRequested = false
@@ -118,7 +120,10 @@ class Assistant(
                 }
                 val model = (engine.state.value as? EngineState.Ready)?.model ?: error("The model isn't ready yet")
                 val question = text.trim()
+                // "What's hundred dollars in rupees" has no word the router looks for, and the model
+                // answered from memory (8,085 against the day's 9,528): a question a free source knows is looked up.
                 val route = FreshnessRouter.route(question, hasScreen = screenText != null || imageFile != null)
+                    .let { if (it == Route.AMBIGUOUS && search.configured && search.hasFactSource(question)) Route.FORCE else it }
                 val recency = FreshnessRouter.recency(question)
                 var searches = 0
                 var offline = false
@@ -130,11 +135,14 @@ class Assistant(
                     filled = true
                 }
 
-                // Facts that change: search first, so the model answers from fresh results.
+                // Facts that change: search first, so the model answers from fresh results. With no
+                // search set up the model isn't told about searching at all: told it "could not search",
+                // E2B and E4B answered "Who's the Chief Minister of Tamil Nadu?" with a refusal.
                 var preface: String? = null
-                if (route == Route.FORCE) {
+                if (route == Route.FORCE && !search.configured) offline = true
+                if (route == Route.FORCE && search.configured) {
                     filler()
-                    preface = when (val o = search.search(FreshnessRouter.query(question), recency)) {
+                    preface = when (val o = search.search(FreshnessRouter.query(question), recency, question)) {
                         is SearchService.Outcome.Found -> {
                             searches++
                             "Web search results from just now (${o.provider}):\n${SearchService.format(o.results)}\n\n" +
@@ -142,8 +150,10 @@ class Assistant(
                         }
                         is SearchService.Outcome.Unavailable -> {
                             offline = true
-                            "You could not search the web just now (${o.reason}). Answer from what you know and say it may be out of date, " +
-                                "because your information goes to ${Prompts.KNOWLEDGE_CUTOFF}."
+                            // "Say it may be out of date" alone got refusals on the phone ("I do not have
+                            // up-to-date information about the Chief Minister of Tamil Nadu").
+                            "You could not search the web just now (${o.reason}). Give your best answer from memory anyway " +
+                                "(as of ${Prompts.KNOWLEDGE_CUTOFF}), then add in a few words that it may have changed. Don't refuse."
                         }
                     }
                 }
@@ -185,7 +195,7 @@ class Assistant(
                             offline = true
                             mapOf(
                                 "error" to "Search unavailable: ${o.reason}",
-                                "instruction" to "Answer from memory and say it may be out of date (your information goes to ${Prompts.KNOWLEDGE_CUTOFF}).",
+                                "instruction" to "Give your best answer from memory anyway (as of ${Prompts.KNOWLEDGE_CUTOFF}), then add in a few words that it may have changed. Don't refuse.",
                             )
                         }
                     }
@@ -231,6 +241,10 @@ class Assistant(
                 if (retracting?.first == reply.id) forget(reply.id)
                 questionOf.remove(reply.id)
                 _activity.value = Activity.IDLE
+                // After a stop, cut or retract the model conversation is rebuilt from history. Start now,
+                // while the user is still talking: on the phone a retracted "Who's the…" made the whole
+                // question wait 2.6 s for its first word.
+                prepare()
                 hooks?.onComplete?.invoke(ok)
             }
         }
@@ -275,7 +289,7 @@ class Assistant(
             stopRequested = true
             chat?.cancel()
         } else {
-            scope.launch { forget(replyId) }
+            scope.launch { forget(replyId); prepare() }
         }
     }
 
@@ -325,17 +339,17 @@ class Assistant(
         val current = chat
         // The system prompt carries the date and time, so an old conversation is rebuilt (from history).
         val fresh = System.currentTimeMillis() - chatCreatedAt < CHAT_MAX_AGE_MS
-        val reusable = current != null && fresh && chatFor == prior.id && chatGeneration == engine.generation &&
+        val reusable = current != null && fresh && chatFor == prior.id && chatGeneration == engine.generation && chatSearch == search.configured &&
             runCatching { current.tokenCount() }.getOrDefault(Int.MAX_VALUE) < CONTEXT_REFRESH_TOKENS
         if (reusable) return current!!
         dropChat()
         val created = e.newChat(
             ChatSpec(
-                systemPrompt = Prompts.system(),
+                systemPrompt = Prompts.system(canSearch = search.configured),
                 temperature = 0.7,
                 topK = 40,
                 maxOutputTokens = MAX_OUTPUT_TOKENS,
-                tools = listOf(WEB_SEARCH),
+                tools = if (search.configured) listOf(WEB_SEARCH) else emptyList(),
                 history = historyOf(prior),
                 prefillOnCreate = true,
             ),
@@ -343,6 +357,7 @@ class Assistant(
         chat = created
         chatFor = prior.id
         chatGeneration = engine.generation
+        chatSearch = search.configured
         chatCreatedAt = System.currentTimeMillis()
         return created
     }
