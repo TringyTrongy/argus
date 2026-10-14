@@ -127,7 +127,7 @@ class AppGraph(context: Context) {
                                 engine.reloadWith(mtp)
                                 engine.state.first { it is EngineState.Ready || it is EngineState.Failed }
                             }
-                            assistant.probe(prompt, withHistory = i.getStringExtra("history") == "on")
+                            assistant.probe(prompt, withHistory = i.getStringExtra("history") == "on", withTools = i.getStringExtra("tools") == "on", sampled = i.getStringExtra("sampled") == "on", turns = i.getStringExtra("turns")?.toIntOrNull() ?: 1, historyMax = i.getStringExtra("historyMax")?.toIntOrNull() ?: Int.MAX_VALUE)
                         }
                     }
                 },

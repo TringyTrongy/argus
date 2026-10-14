@@ -336,17 +336,21 @@ class Assistant(
      * exactly as streamed, piece by piece, and joined. For checking what the model writes against
      * what reaches the screen and the voice.
      */
-    fun probe(prompt: String, withHistory: Boolean = false) {
+    fun probe(prompt: String, withHistory: Boolean = false, withTools: Boolean = false, sampled: Boolean = false, turns: Int = 1, historyMax: Int = Int.MAX_VALUE) {
         scope.launch {
             runCatching {
                 engine.run { e ->
                     dropChat()
                     val pieces = ArrayList<String>()
                     // With the open conversation's history prefilled, as a real turn has it.
-                    val history = if (withHistory) historyOf(store.current.value) else emptyList()
-                    e.newChat(ChatSpec(systemPrompt = Prompts.system(canSearch = false), maxOutputTokens = 160, history = history, prefillOnCreate = withHistory)).use { c ->
-                        val r = c.send(listOf(Part.Text(prompt))) { pieces += it }
-                        Log.i(TAG, "Probe (MTP ${if (engine.speculative) "on" else "off"}, history ${history.size} messages, ${pieces.size} pieces): \"${r.text}\"")
+                    val history = if (withHistory) historyOf(store.current.value).takeLast(historyMax) else emptyList()
+                    e.newChat(ChatSpec(systemPrompt = Prompts.system(canSearch = withTools), maxOutputTokens = 160, history = history, prefillOnCreate = withHistory, tools = if (withTools) listOf(WEB_SEARCH, READ_PAGE) else emptyList(), temperature = if (sampled) 0.7 else 0.0, topK = if (sampled) 40 else 1)).use { c ->
+                        // Several turns in one conversation, as a real chat runs: the later ones are the test.
+                        repeat(turns) { n ->
+                            pieces.clear()
+                            val r = c.send(listOf(Part.Text(prompt))) { pieces += it }
+                            Log.i(TAG, "Probe (MTP ${if (engine.speculative) "on" else "off"}, history ${history.size} messages, tools $withTools, sampled $sampled, turn ${n + 1}/$turns, ${runCatching { c.tokenCount() }.getOrDefault(-1)} tokens, ${pieces.size} pieces): \"${r.text}\"")
+                        }
                         Log.i(TAG, "Probe pieces: ${pieces.joinToString("|")}")
                     }
                 }
@@ -500,6 +504,13 @@ class Assistant(
         const val MAX_IMAGE_EDGE = 1024
         /** Engine context is 4096 tokens; start a fresh conversation (with trimmed history) before it fills. */
         const val CONTEXT_REFRESH_TOKENS = 3000
-        const val HISTORY_CHARS = 6000
+        /**
+         * History prefilled into a new model conversation. At 6,000 characters (about 2,200 tokens with
+         * the system prompt and tools) E4B dropped characters from what it copied out of search results
+         * ("Android 17" -> "Android 7", "25 basis points to 5.75" -> "2 ... 5.7"), with MTP on or off and
+         * greedy or sampled; at 1,500-1,800 tokens it was right every time, and stayed right as later
+         * turns took the conversation past 2,500. A first prefill past about 2,048 tokens is the suspect.
+         */
+        const val HISTORY_CHARS = 3500
     }
 }
