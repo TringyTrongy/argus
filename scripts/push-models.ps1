@@ -78,8 +78,8 @@ if ($have -ge 2) {
 }
 
 # Parakeet Unified EN 0.6B: the final transcript of each question (.\scripts\fetch-parakeet.ps1 gets it).
-# The streaming export is only for measuring whether the phone can run it live.
-foreach ($p in @("parakeet-unified-en-0.6b-int8", "parakeet-unified-en-0.6b-int8-streaming-1120ms")) {
+# (Its streaming export ran at about real time on the phone and isn't used; push that by hand to re-measure.)
+foreach ($p in @("parakeet-unified-en-0.6b-int8")) {
     $dir = "$speech\$p"
     if (Test-Path "$dir\encoder.int8.onnx") {
         foreach ($f in @("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt")) {
