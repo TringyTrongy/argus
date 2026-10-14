@@ -69,8 +69,12 @@ class AppGraph(context: Context) {
         context.getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "sago:wake")
             .acquire(3_000)
-        // When Sago is the default assistant, show the overlay too (without the screenshot).
-        SagoInteractionService.instance?.showSession(Bundle().apply { putBoolean(SagoSession.EXTRA_WAKE, true) }, 0)
+        // When Sago is the default assistant, show the overlay too, with a capture of the screen. It is
+        // used only if the question turns out to be about the screen ("what's this?").
+        SagoInteractionService.instance?.showSession(
+            Bundle().apply { putBoolean(SagoSession.EXTRA_WAKE, true) },
+            android.service.voice.VoiceInteractionSession.SHOW_WITH_ASSIST or android.service.voice.VoiceInteractionSession.SHOW_WITH_SCREENSHOT,
+        )
         true
     }
 
@@ -162,6 +166,21 @@ class AppGraph(context: Context) {
                     }
                 },
                 IntentFilter("dev.sago.app.ASK"),
+                Context.RECEIVER_EXPORTED,
+            )
+            // `adb shell am broadcast -a dev.sago.app.SHOW [--ez wake true]`: opens the overlay with a capture of
+            // the screen, as the power-button long press (or "Hey Sago") does.
+            context.registerReceiver(
+                object : BroadcastReceiver() {
+                    override fun onReceive(c: Context, i: Intent) {
+                        val shown = SagoInteractionService.instance?.showSession(
+                            Bundle().apply { putBoolean(SagoSession.EXTRA_WAKE, i.getBooleanExtra("wake", false)) },
+                            android.service.voice.VoiceInteractionSession.SHOW_WITH_ASSIST or android.service.voice.VoiceInteractionSession.SHOW_WITH_SCREENSHOT,
+                        )
+                        android.util.Log.i("Sago", "Show overlay: ${if (shown == null) "Sago isn't the assistant" else "asked"}")
+                    }
+                },
+                IntentFilter("dev.sago.app.SHOW"),
                 Context.RECEIVER_EXPORTED,
             )
             // `adb shell am broadcast -a dev.sago.app.READ_PAGE --es url https://...`: what the page reader gets.

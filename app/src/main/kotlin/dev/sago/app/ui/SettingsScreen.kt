@@ -123,6 +123,26 @@ fun SettingsScreen(vm: ConversationViewModel, onBack: () -> Unit, onSetup: () ->
                     Spacer(Modifier.width(16.dp))
                     Switch(checked = wakeOn, onCheckedChange = null, enabled = mic)
                 }
+                // Android leaves accessibility services to the user: this opens the page to turn it on or off.
+                val control by dev.sago.app.device.SagoAccessibilityService.connected.collectAsStateWithLifecycle()
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 64.dp)
+                        .clickable { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                        .padding(horizontal = 24.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.settings_screen_control), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+                        Text(
+                            stringResource(if (control) R.string.settings_screen_control_on else R.string.settings_screen_control_off),
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.width(16.dp))
+                    Switch(checked = control, onCheckedChange = null)
+                }
             }
             Row(
                 Modifier

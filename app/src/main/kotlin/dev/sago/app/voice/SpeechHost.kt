@@ -184,8 +184,9 @@ class SpeechHost(private val context: Context, private val settings: Settings, p
 
     /**
      * The final transcript of an utterance from Parakeet, or null when it isn't loaded or fails
-     * (the caller keeps Moonshine's). Runs on the caller's thread: the voice thread, after the
-     * endpoint, so its time is part of the turn's "heard" latency.
+     * (the caller keeps Moonshine's). Empty when Parakeet heard no words: room noise that Moonshine
+     * made into some ("Well, because." on the phone, which Sago then answered). Runs on the caller's
+     * thread: the voice thread, after the endpoint, so its time is part of the turn's "heard" latency.
      */
     fun finalTranscript(frames: List<FloatArray>, moonshine: String): String? {
         val p = parakeet ?: return null
@@ -194,7 +195,7 @@ class SpeechHost(private val context: Context, private val settings: Settings, p
         val text = runCatching { p.transcribe(samples) }.onFailure { Log.e(TAG, "Parakeet failed", it) }.getOrNull() ?: return null
         Log.i(TAG, "Transcript: Parakeet %.0f ms for %.1f s: \"%s\" (Moonshine: \"%s\")".format(
             (System.nanoTime() - t0) / 1e6, samples.size / 16000.0, text, moonshine))
-        return text.takeIf { it.isNotBlank() }
+        return text.trim()
     }
 
     /**

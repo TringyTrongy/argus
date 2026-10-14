@@ -48,7 +48,7 @@ object FreshnessRouter {
         val q = question.trim()
         if (q.isEmpty()) return Route.FORBID
         if (EXPLICIT.containsMatchIn(q)) return Route.FORCE
-        if (hasScreen || SCREEN.containsMatchIn(q)) return Route.FORBID
+        if (hasScreen || SCREEN.containsMatchIn(q) || dev.sago.app.device.Commands.namesScreen(q)) return Route.FORBID
         // The time and date come from the phone's clock ("now" and "today" would otherwise force a search).
         if (dev.sago.app.chat.Clock.asks(q)) return Route.FORBID
         if (CHAT.containsMatchIn(q) || ACTIONS.find(q)?.range?.first == 0 || MATHS.containsMatchIn(q) || TRANSLATE.containsMatchIn(q)) return Route.FORBID

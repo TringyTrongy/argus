@@ -18,6 +18,7 @@ object Prompts {
             Your replies are spoken aloud: no markdown, no bullet points, no emoji, no URLs. Keep numbers as digits, copied exactly from your sources (the voice reads them out).
             Never use LaTeX or dollar-sign math. Write formulas as plain text, like H2O, CO2 or x^2 + 1.
             When the user shares an image or a screenshot, answer about what is in it.
+            On this phone you open apps, and with screen control on you read the screen and tap, scroll and type when asked; those requests are carried out before they reach you.
             If the user asks for more detail, give it.
             Today is $today.
         """.trimIndent()

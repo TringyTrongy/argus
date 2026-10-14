@@ -84,6 +84,12 @@
     <string name="overlay_open_for_mic">Open Sago once to allow the microphone</string>
     <string name="cd_open_app">Open in Sago</string>
     <string name="assist_label">Sago</string>
+    <string name="a11y_label">Sago screen control</string>
+    <string name="a11y_summary">Lets Sago tap, scroll and type when you ask</string>
+    <string name="a11y_description">Lets Sago read what is on your screen and tap, scroll and type there when you ask it to (“tap Subscribe”, “scroll down”, “what’s on my screen?”). Sago looks at the screen only during a question that needs it, and nothing it sees leaves the phone.</string>
+    <string name="settings_screen_control">Screen control</string>
+    <string name="settings_screen_control_on">On: Sago can read the screen and tap, scroll and type when you ask</string>
+    <string name="settings_screen_control_off">Off: turn on “Sago screen control” in Accessibility to let Sago tap, scroll and type for you</string>
     <string name="settings_assistant">Assistant</string>
     <string name="settings_assistant_on">Sago is your default assistant</string>
     <string name="settings_assistant_on_sub">Hold the power button to ask about your screen</string>

@@ -35,8 +35,11 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
 
-/** What the user is looking at when they asked: from the assist overlay. Stays on the phone. */
-class ScreenContext(val screenshot: Bitmap?, val text: String?)
+/**
+ * What the user is looking at when they asked: from the assist overlay, or read by screen control.
+ * Stays on the phone. [asked]: the question is about the screen (not just asked over it).
+ */
+class ScreenContext(val screenshot: Bitmap?, val text: String?, val asked: Boolean = false)
 
 /** What Sago is doing right now. The voice states (listening, speaking) arrive in Milestone 3. */
 enum class Activity { IDLE, THINKING }
@@ -90,6 +93,12 @@ class Assistant(
 
     private val debuggable = context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
 
+    /** Opening apps, and tapping, scrolling and typing on the screen. */
+    val actions = Actions(context, dev.sago.app.device.Apps(context), ::pickElement)
+
+    /** The assist overlay's capture of the app it opened over, while it shows; for questions about the screen. */
+    @Volatile var assistScreen: ScreenContext? = null
+
     /** The latest search's results and when, for "tell me more" a little later. */
     @Volatile private var lastSearch: Pair<Long, List<dev.sago.app.net.SearchResult>>? = null
     /** Pages of the latest search already read: "tell me more" goes on to the next one. */
@@ -123,6 +132,9 @@ class Assistant(
             val pieces = StringBuilder()
             var ok = false
             try {
+                val command = if (image == null) dev.sago.app.device.Commands.parse(text) else null
+                // "What's on my screen?": look at it now, through screen control or the overlay's capture.
+                val screen = screen ?: if (command == null && image == null && dev.sago.app.device.Commands.aboutScreen(text)) lookAtScreen() else null
                 val imageFile = image?.let { importImage(it) } ?: screen?.screenshot?.let { saveImage(it) }
                 val screenText = screen?.text?.takeIf { it.isNotBlank() }
                 val prior = store.current.value
@@ -131,9 +143,26 @@ class Assistant(
                 store.addTurn(asked)
                 store.addTurn(reply)
                 hooks?.onReplyCreated?.invoke(reply.id)
+                // Things to do rather than questions ("open YouTube", "tap Subscribe"): no model needed,
+                // except to pick among things on screen, so this comes before waiting for one.
+                val done = command?.let { actions.run(it, text.trim()) }
+                if (done != null) {
+                    store.updateTurn(reply.id) { it.copy(text = done) }
+                    hooks?.onDelta?.invoke(done)
+                    store.updateTurn(reply.id, persist = true) { it.copy(status = TurnStatus.DONE) }
+                    ok = true
+                    return@launch
+                }
                 // A model still loading (first start, or a swap): wait for it rather than drop the question.
                 if (engine.state.value is EngineState.Loading) {
                     withTimeoutOrNull(LOAD_WAIT_MS) { engine.state.first { it !is EngineState.Loading } }
+                }
+                if (screen == null && image == null && dev.sago.app.device.Commands.namesScreen(text)) {
+                    val say = "I can't see your screen from here. Turn on screen control in my settings, or long-press the power button over the app and ask again."
+                    store.updateTurn(reply.id, persist = true) { it.copy(text = say, status = TurnStatus.DONE) }
+                    hooks?.onDelta?.invoke(say)
+                    ok = true
+                    return@launch
                 }
                 val model = (engine.state.value as? EngineState.Ready)?.model ?: error("The model isn't ready yet")
                 // Taken back already (the user went on mid-sentence): no search, no model.
@@ -207,6 +236,9 @@ class Assistant(
                     val textCarries = (screenText?.length ?: 0) >= RICH_SCREEN_TEXT_CHARS
                     imageFile?.let { add(Part.ImageFile(it, visualBudget = if (textCarries) 70 else 280)) }
                     val body = when {
+                        screenText != null && screen?.asked == true ->
+                            "The user is asking about what is on their phone's screen (screenshot attached). What is on it, top to bottom:\n$screenText\n\n" +
+                                "Answer about it in up to four spoken sentences: what it shows and what they can do there. Don't read out the list numbers.\nQuestion: $question"
                         screenText != null ->
                             "The user opened you over this screen (screenshot attached). Use it only if the question is about it.\n" +
                                 "Text on the screen:\n$screenText\n\nQuestion: $question"
@@ -364,6 +396,40 @@ class Assistant(
         retracting = null
         store.removeTurns(setOf(question, replyId))
         runCatching { engine.run { dropChat() } }
+    }
+
+    /** The screen right now: screen control's reading of it, with the overlay's screenshot when there is one. */
+    private suspend fun lookAtScreen(): ScreenContext? {
+        val overlay = assistScreen
+        val read = withContext(Dispatchers.Default) { dev.sago.app.device.ScreenControl.read(context.packageName) }
+        val t0 = System.nanoTime()
+        val result = when {
+            read != null -> ScreenContext(
+                overlay?.screenshot ?: dev.sago.app.device.ScreenControl.screenshot(read.windowId),
+                "App: ${read.app}\n${read.outline()}", asked = true,
+            )
+            overlay != null -> ScreenContext(overlay.screenshot, overlay.text, asked = true)
+            else -> null
+        }
+        Log.i(TAG, "Screen: ${read?.let { "${it.app}, ${it.elements.size} elements" } ?: if (overlay != null) "the overlay's capture" else "none"}, " +
+            "screenshot ${result?.screenshot?.let { "${it.width}x${it.height}" } ?: "none"} (%.0f ms)".format((System.nanoTime() - t0) / 1e6))
+        return result
+    }
+
+    /** Which numbered element of [outline] the user meant: one short greedy answer from a throwaway conversation. */
+    private suspend fun pickElement(said: String, outline: String): Int? {
+        if (engine.state.value is EngineState.Loading) withTimeoutOrNull(LOAD_WAIT_MS) { engine.state.first { it !is EngineState.Loading } }
+        if (engine.state.value !is EngineState.Ready) return null
+        val answer = runCatching {
+            engine.run { e ->
+                dropChat()
+                e.newChat(ChatSpec(systemPrompt = PICK_PROMPT, maxOutputTokens = 8)).use { c ->
+                    c.send(listOf(Part.Text("On the screen:\n$outline\n\nThe user said: \"$said\"\nWhich number?"))).text
+                }
+            }
+        }.onFailure { Log.w(TAG, "Could not pick an element", it) }.getOrNull()
+        Log.i(TAG, "Picked for \"$said\": $answer")
+        return answer?.let { Regex("""\d+""").find(it)?.value?.toIntOrNull() }?.takeIf { it > 0 }
     }
 
     /**
@@ -533,6 +599,7 @@ class Assistant(
         /** Pages without readable text: videos and social posts. */
         val UNREADABLE = listOf("youtube.com", "youtu.be", "instagram.com", "facebook.com", "x.com", "twitter.com", "tiktok.com")
         val gson = com.google.gson.Gson()
+        const val PICK_PROMPT = "You match what the user said to one element on their phone's screen. Reply with that element's number only, or 0 if none fits."
 
         /** One argument only: small models pass single-argument calls far more reliably (research §7). */
         /** One argument, a number from the result list: easier for a small model than a URL. */

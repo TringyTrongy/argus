@@ -35,6 +35,7 @@ import dev.sago.app.ui.ConversationViewModel
 import dev.sago.app.ui.theme.SagoTheme
 import dev.sago.app.voice.VoiceState
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.launch
 
 /**
  * One power-button long press: an overlay over whatever is on screen. It starts listening at once,
@@ -57,6 +58,9 @@ class SagoSession(context: Context) : VoiceInteractionSession(context), Lifecycl
 
     @Volatile private var screenshot: Bitmap? = null
     private var fromWake = false
+    /** Sago is hiding the overlay to act on the app below; its spoken reply goes on. */
+    @Volatile private var leaving = false
+    private var leaveJob: kotlinx.coroutines.Job? = null
     @Volatile private var screenText: String? = null
     private val screenAttached = mutableStateOf(false)
     /** Conversation length when the overlay opened; the overlay shows only what happens after. */
@@ -107,12 +111,22 @@ class SagoSession(context: Context) : VoiceInteractionSession(context), Lifecycl
         startTurns.value = g.store.current.value.turns.size
         val sent = AtomicBoolean(false)
         val provider = provider@{
-            if (sent.get()) return@provider null
+            // "Hey Sago" comes over whatever is on screen, rarely about it: the capture is kept for a
+            // question that turns out to be ("what's this?"), not sent with every first question.
+            if (sent.get() || fromWake) return@provider null
             ScreenContext(screenshot, screenText).takeIf { it.screenshot != null || it.text != null }?.also { sent.set(true) }
         }
         g.voice.screenContext = provider
         vm.screenContext = provider
         lifecycleRegistry.currentState = Lifecycle.State.RESUMED
+        leaving = false
+        leaveJob?.cancel()
+        leaveJob = g.scope.launch(kotlinx.coroutines.Dispatchers.Main) {
+            g.assistant.actions.leave.collect {
+                leaving = true
+                hide()
+            }
+        }
         g.engine.ensureLoaded()
         g.speech.ensureLoaded()
         // Voice first: listen straight away when everything is ready.
@@ -122,19 +136,31 @@ class SagoSession(context: Context) : VoiceInteractionSession(context), Lifecycl
 
     override fun onHandleAssist(state: AssistState) {
         screenText = ScreenText.from(state.assistStructure) ?: screenText
-        screenAttached.value = screenshot != null || screenText != null
+        captured()
     }
 
     override fun onHandleScreenshot(bitmap: Bitmap?) {
         if (bitmap != null) screenshot = bitmap
-        screenAttached.value = screenshot != null || screenText != null
+        captured()
+    }
+
+    private fun captured() {
+        val has = screenshot != null || screenText != null
+        // The chip says the screen goes with the question; after "Hey Sago" it goes only if asked about.
+        screenAttached.value = has && !fromWake
+        g.assistant.assistScreen = if (has) ScreenContext(screenshot, screenText) else null
     }
 
     override fun onHide() {
         // Closing the overlay stops Sago, except when Android hides it because the screen is off
         // during a "Hey Sago" turn: voice comes first, and that turn carries on without the screen.
         val screenOn = context.getSystemService(PowerManager::class.java).isInteractive
-        if (!(fromWake && !screenOn)) g.voice.cancel()
+        // Sago hid it itself to tap or open something: the short "Opening YouTube." still plays.
+        if (!leaving && !(fromWake && !screenOn)) g.voice.cancel()
+        leaving = false
+        leaveJob?.cancel()
+        leaveJob = null
+        g.assistant.assistScreen = null
         g.voice.screenContext = null
         vm.screenContext = null
         lifecycleRegistry.currentState = Lifecycle.State.CREATED
