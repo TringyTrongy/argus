@@ -14,15 +14,17 @@ import kotlin.math.roundToInt
 /** The phone's own things Sago can do without the screen: timers, alarms, the torch, volume, battery. */
 class Phone(private val context: Context) {
 
-    /** Starts a timer in the clock app without opening it. */
-    fun timer(seconds: Int): Boolean = start(
-        Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, seconds).putExtra(AlarmClock.EXTRA_SKIP_UI, true),
+    /** Starts a timer in the clock app without opening it; [label] shows when it rings ("check the oven"). */
+    fun timer(seconds: Int, label: String? = null): Boolean = start(
+        Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, seconds).putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+            .apply { label?.let { putExtra(AlarmClock.EXTRA_MESSAGE, it.replaceFirstChar(Char::uppercase)) } },
     )
 
-    /** Sets an alarm in the clock app without opening it. */
-    fun alarm(at: LocalTime): Boolean = start(
+    /** Sets an alarm in the clock app without opening it; [label] makes it a reminder ("call mom"). */
+    fun alarm(at: LocalTime, label: String? = null): Boolean = start(
         Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, at.hour).putExtra(AlarmClock.EXTRA_MINUTES, at.minute)
-            .putExtra(AlarmClock.EXTRA_SKIP_UI, true),
+            .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+            .apply { label?.let { putExtra(AlarmClock.EXTRA_MESSAGE, it.replaceFirstChar(Char::uppercase)) } },
     )
 
     /** The torch needs no camera permission: Android lets any app switch it. */

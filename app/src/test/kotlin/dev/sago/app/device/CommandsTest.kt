@@ -91,6 +91,18 @@ class CommandsTest {
         assertEquals(Command.Battery, Commands.parse("What's my battery level?"))
     }
 
+    @Test fun remindsAndOwnsUpToWhatItCantDo() {
+        assertEquals(Command.Alarm(Spoken.Time(5, 0, null), morning = false, label = "call mom"), Commands.parse("Remind me to call mom at 5"))
+        assertEquals(Command.Alarm(Spoken.Time(6, 30, true), morning = false, label = "take my medicine"), Commands.parse("Set a reminder for 6:30 pm to take my medicine"))
+        assertEquals(Command.Timer(600, label = "check the oven"), Commands.parse("Remind me in 10 minutes to check the oven"))
+        assertEquals(Command.Timer(1200, label = "stretch"), Commands.parse("remind me to stretch in 20 minutes"))
+        assertEquals(Command.Cannot("make calls"), Commands.parse("Call mom"))
+        assertEquals(Command.Cannot("send messages"), Commands.parse("Text John that I'm running late"))
+        assertEquals(Command.Switch("the lights", true), Commands.parse("Turn on the lights"))
+        assertEquals(Command.Switch("captions", false), Commands.parse("turn captions off"))
+        assertNull(Commands.parse("Call me back later, ok?")?.takeIf { it is Command.Cannot })
+    }
+
     @Test fun knowsQuestionsAboutTheScreen() {
         for (q in listOf("What's on my screen?", "Explain what I'm looking at", "What do you see?", "Describe this page", "What does this say?", "What is this?")) {
             assertTrue(q, Commands.aboutScreen(q))

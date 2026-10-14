@@ -45,12 +45,27 @@ class Actions(
             is Command.SearchIn -> searchIn(command)
             is Command.Tap -> tap(command.target, said, if (command.play) "Playing" else "Tapped") ?: "I couldn't find ${command.target} on the screen."
             is Command.Play -> play(command)
-            is Command.Timer -> if (phone.timer(command.seconds)) "Timer set for ${Spoken.say(command.seconds)}." else "I couldn't set a timer: no clock app took it."
+            // A reminder is an alarm at that minute, not a timer: the OnePlus clock shows a timer's label as
+            // "Start Timer Test" but keeps an alarm's, so it rings saying what it is for.
+            is Command.Timer -> if (command.label != null && command.seconds in 60 until 86_400) {
+                val at = java.time.LocalTime.now().plusSeconds(command.seconds.toLong() + 59).withSecond(0).withNano(0)
+                if (phone.alarm(at, command.label)) "I'll remind you to ${command.label} in ${Spoken.say(command.seconds)}." else "I couldn't set a reminder: no clock app took it."
+            } else when {
+                !phone.timer(command.seconds, command.label) -> "I couldn't set a timer: no clock app took it."
+                command.label != null -> "I'll remind you to ${command.label} in ${Spoken.say(command.seconds)}."
+                else -> "Timer set for ${Spoken.say(command.seconds)}."
+            }
             is Command.Alarm -> {
                 val at = Spoken.resolve(command.time, java.time.LocalTime.now(), command.morning)
                 val said = java.time.format.DateTimeFormatter.ofPattern("h:mm a", java.util.Locale.US).format(at)
-                if (phone.alarm(at)) "Alarm set for $said." else "I couldn't set an alarm: no clock app took it."
+                when {
+                    !phone.alarm(at, command.label) -> "I couldn't set an alarm: no clock app took it."
+                    command.label != null -> "I'll remind you to ${command.label} at $said."
+                    else -> "Alarm set for $said."
+                }
             }
+            is Command.Cannot -> "I can't ${command.what} yet."
+            is Command.Switch -> switch(command)
             is Command.Torch -> if (phone.torch(command.on)) "Flashlight ${if (command.on) "on" else "off"}." else "I couldn't reach the flashlight."
             is Command.Volume -> phone.volume(command.up, command.percent).let { pct ->
                 when (command.up) {
@@ -169,6 +184,18 @@ class Actions(
         delay(LEAVE_MS)
         ScreenControl.nav(NavAction.BACK)
         return if (already) "$name is already $state." else "${name.replaceFirstChar(Char::uppercase)} is $state."
+    }
+
+    /** "Turn on captions": a switch or button of that name on screen. Anything else isn't Sago's to switch. */
+    private suspend fun switch(c: Command.Switch): String {
+        val cannot = "I can't switch ${c.what} ${if (c.on) "on" else "off"} from here."
+        if (!ScreenControl.on) return cannot
+        val screen = readScreen() ?: return cannot
+        val e = Match.best(c.what, screen.elements.filter { it.clickable || it.node.checkable }, threshold = 80) { it.label } ?: return cannot
+        val name = spoken(e.label)
+        if (e.node.checkable && e.node.checked == c.on) return "$name is already ${if (c.on) "on" else "off"}."
+        leaveScreen(wait = true)
+        return if (ScreenControl.tap(e)) "Tapped $name." else "I couldn't tap $name."
     }
 
     private suspend fun find(target: String, said: String, screen: Screen): Element? {

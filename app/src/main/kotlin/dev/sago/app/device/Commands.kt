@@ -17,9 +17,13 @@ sealed interface Command {
     data class Scroll(val direction: Direction) : Command
     data class Nav(val action: NavAction) : Command
     /** "Set a timer for 5 minutes". */
-    data class Timer(val seconds: Int) : Command
+    data class Timer(val seconds: Int, val label: String? = null) : Command
     /** "Set an alarm for 6:30", "wake me up at 7": [morning] when it can only mean the morning. */
-    data class Alarm(val time: Spoken.Time, val morning: Boolean) : Command
+    data class Alarm(val time: Spoken.Time, val morning: Boolean, val label: String? = null) : Command
+    /** Something Sago can't do on the phone yet (calls, messages): said so, not left to the model to pretend. */
+    data class Cannot(val what: String) : Command
+    /** "Turn on captions": a switch on screen by that name; "turn on the lights" is not one Sago has. */
+    data class Switch(val what: String, val on: Boolean) : Command
     data class Torch(val on: Boolean) : Command
     /** A step [up] or down, or a [percent] of the full volume. */
     data class Volume(val up: Boolean? = null, val percent: Int? = null) : Command
@@ -78,6 +82,22 @@ object Commands {
         Regex("""^$SET (?:an? )?(.+?) alarm$""", I),
     )
     private val WAKE_ME = Regex("""^wake me(?: up)? (?:at|by|around) (.+)$""", I)
+    /** "Remind me to call mom at 5", "remind me at 5 to call mom", "set a reminder for 5 to call mom". */
+    private val REMIND_AT = listOf(
+        Regex("""^(?:remind me|set a reminder|make a reminder|create a reminder)(?: for| at)? (.+?) to (.+)$""", I) to (1 to 2),
+        Regex("""^remind me to (.+) (?:at|by|around) (.+)$""", I) to (2 to 1),
+    )
+    /** "Remind me in 10 minutes to check the oven", "remind me to check the oven in 10 minutes". */
+    private val REMIND_IN = listOf(
+        Regex("""^(?:remind me|set a reminder) in (.+?) to (.+)$""", I) to (1 to 2),
+        Regex("""^remind me to (.+) in (.+)$""", I) to (2 to 1),
+    )
+    private val CALL = Regex("""^(?:call|phone|ring|dial|video call|facetime) (?!it\b|me\b)(.+)$|^(?:text|message|send a (?:message|text|whatsapp|email) to|send an email to|email|whatsapp) (.+)$""", I)
+    /** "Turn on captions", "turn the lights off": a switch on screen if there is one by that name, else not Sago's to switch. */
+    private val SWITCH_OTHER = listOf(
+        Regex("""^(?:turn|switch) (on|off) ((?:the |my )?.+)$""", I) to (2 to 1),
+        Regex("""^(?:turn|switch) ((?:the |my )?.+?) (on|off)$""", I) to (1 to 2),
+    )
     private const val TORCH_WORDS = """(?:the |my )?(?:flash ?light|torch|flash)"""
     private val TORCH = listOf(
         Regex("""^(?:turn|switch|put|flip) (on|off) $TORCH_WORDS$""", I) to 1,
@@ -103,6 +123,12 @@ object Commands {
     /** The phone's own things: timers, alarms, the torch, volume, radios, battery. */
     private fun device(q: String): Command? {
         TIMER.firstNotNullOfOrNull { it.matchEntire(q) }?.let { m -> Spoken.duration(m.groupValues[1])?.let { return Command.Timer(it) } }
+        REMIND_IN.firstNotNullOfOrNull { (r, g) -> r.matchEntire(q)?.let { m -> m.groupValues[g.first] to m.groupValues[g.second] } }?.let { (length, what) ->
+            Spoken.duration(length)?.let { return Command.Timer(it, label = what.trim()) }
+        }
+        REMIND_AT.firstNotNullOfOrNull { (r, g) -> r.matchEntire(q)?.let { m -> m.groupValues[g.first] to m.groupValues[g.second] } }?.let { (at, what) ->
+            Spoken.time(at)?.let { return Command.Alarm(it, morning = "morning" in at.lowercase(), label = what.trim()) }
+        }
         WAKE_ME.matchEntire(q)?.let { m -> Spoken.time(m.groupValues[1])?.let { return Command.Alarm(it, morning = true) } }
         ALARM.firstNotNullOfOrNull { it.matchEntire(q) }?.let { m ->
             val said = m.groupValues[1]
@@ -143,6 +169,10 @@ object Commands {
             LOCK.matches(q) -> return Command.Nav(NavAction.LOCK)
         }
         device(q)?.let { return it }
+        CALL.matchEntire(q)?.let { m -> return Command.Cannot(if (m.groupValues[1].isNotEmpty()) "make calls" else "send messages") }
+        SWITCH_OTHER.firstNotNullOfOrNull { (r, g) -> r.matchEntire(q)?.let { m -> m.groupValues[g.first] to m.groupValues[g.second] } }?.let { (what, state) ->
+            if (what.lowercase() !in setOf("it", "this", "that")) return Command.Switch(what.trim(), state.equals("on", ignoreCase = true))
+        }
         SCROLL.matchEntire(q)?.let { m ->
             return Command.Scroll(Direction.valueOf(m.groupValues[3].uppercase()))
         }
