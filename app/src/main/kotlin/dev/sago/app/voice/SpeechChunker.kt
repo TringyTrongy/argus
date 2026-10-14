@@ -1,5 +1,7 @@
 package dev.sago.app.voice
 
+import dev.sago.app.chat.Formulas
+
 /**
  * Cuts a streamed reply into pieces to speak as soon as each is complete: whole sentences, and for
  * the very first piece also a clause of six or more words, so Sago starts talking sooner.
@@ -74,7 +76,10 @@ class SpeechChunker(
         val WORD = Regex("""\S+""")
         val MARKDOWN = Regex("""[*_#`>|]+|^\s*[-•]\s+""", RegexOption.MULTILINE)
 
-        /** What the synthesiser should read: no markdown symbols, single spaces. */
-        fun clean(s: String) = s.replace(MARKDOWN, " ").replace(WS, " ").trim()
+        /**
+         * What the synthesiser should read: formulas spelt out ("N O 2", not "dollar backslash text"),
+         * then no markdown symbols, single spaces. Formulas first: markdown removal eats LaTeX's "_".
+         */
+        fun clean(s: String) = Formulas.forSpeech(s).replace(MARKDOWN, " ").replace(WS, " ").trim()
     }
 }

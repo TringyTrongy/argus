@@ -72,6 +72,18 @@ class EngineHost(private val context: Context, private val settings: Settings, p
         }
     }
 
+    /** Speculative decoding (MTP); a development switch for comparing its output (see [reloadWith]). */
+    @Volatile var speculative = true
+        private set
+
+    /** Development builds: reloads the model with MTP on or off. */
+    fun reloadWith(speculative: Boolean) {
+        if (this.speculative == speculative && _state.value is EngineState.Ready) return
+        this.speculative = speculative
+        unload()
+        ensureLoaded()
+    }
+
     /** Starts loading the model unless it is loaded or loading. Returns at once. */
     @Synchronized
     fun ensureLoaded() {
@@ -87,7 +99,7 @@ class EngineHost(private val context: Context, private val settings: Settings, p
         scope.launch(thread) {
             try {
                 val e = LiteRtLmEngine(
-                    EngineSpec(modelFile = file, cacheDir = File(context.cacheDir, "litertlm"), speculativeDecoding = true),
+                    EngineSpec(modelFile = file, cacheDir = File(context.cacheDir, "litertlm"), speculativeDecoding = speculative),
                 )
                 val sec = e.load()
                 // The first turn on a fresh engine compiles GPU kernels (about 1.4 s on the OnePlus 15);

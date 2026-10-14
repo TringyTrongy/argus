@@ -16,6 +16,7 @@ import dev.sago.app.engine.PowerPolicy
 import dev.sago.app.voice.Earcon
 import dev.sago.app.voice.VoiceState
 import dev.sago.app.voice.WakeWord
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import dev.sago.app.data.ConversationStore
 import dev.sago.app.engine.EngineHost
@@ -113,6 +114,24 @@ class AppGraph(context: Context) {
                     override fun onReceive(c: Context, i: Intent) = voice.benchmarkAsr()
                 },
                 IntentFilter("dev.sago.app.ASR_BENCH"),
+                Context.RECEIVER_EXPORTED,
+            )
+            // `adb shell am broadcast -a dev.sago.app.LLM_PROBE --es prompt "..." [--es mtp on|off]`
+            context.registerReceiver(
+                object : BroadcastReceiver() {
+                    override fun onReceive(c: Context, i: Intent) {
+                        val prompt = i.getStringExtra("prompt") ?: return
+                        val mtp = i.getStringExtra("mtp")?.let { it == "on" }
+                        scope.launch {
+                            if (mtp != null && mtp != engine.speculative) {
+                                engine.reloadWith(mtp)
+                                engine.state.first { it is EngineState.Ready || it is EngineState.Failed }
+                            }
+                            assistant.probe(prompt, withHistory = i.getStringExtra("history") == "on")
+                        }
+                    }
+                },
+                IntentFilter("dev.sago.app.LLM_PROBE"),
                 Context.RECEIVER_EXPORTED,
             )
         }

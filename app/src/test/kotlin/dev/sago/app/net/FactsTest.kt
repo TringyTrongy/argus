@@ -31,6 +31,8 @@ class FactsTest {
         assertEquals("Chennai", WeatherSource.place("What's the weather in Chennai today?"))
         assertEquals("New York", WeatherSource.place("will it rain in New York tomorrow"))
         assertNull(WeatherSource.place("What's the weather like?"))
+        assertEquals("Chennai", WeatherSource.place("what's the weather in Chennai to morrow?"))
+        assertEquals(listOf("Chennai to morrow", "Chennai to", "Chennai"), WeatherSource.candidates("Chennai to morrow"))
         assertTrue(WeatherSource(homeCity = { "" }).handles("Do I need an umbrella?"))
         assertFalse(WeatherSource(homeCity = { "" }).handles("Who won the match?"))
     }
@@ -77,6 +79,8 @@ class FactsTest {
         assertEquals(Triple(2500.0, "EUR", "INR"), MoneySource.fx("convert two thousand five hundred euros to rupees", "INR"))
         assertEquals(Triple(1.0, "USD", "INR"), MoneySource.fx("what is a dollar in rupees", "INR"))
         assertEquals(Triple(100.0, "USD", "INR"), MoneySource.fx("What's$100 in rupees", "INR"))
+        // The whole question as Parakeet wrote it on the phone, which answered "Zero US dollars".
+        assertEquals(Triple(100.0, "USD", "INR"), MoneySource.fx("What's$100 in rupees and is that more expensive than last week?", "INR"))
         assertEquals(Triple(500.0, "INR", "USD"), MoneySource.fx("₹500 to dollars", "INR"))
         assertEquals(Triple(100000.0, "INR", "EUR"), MoneySource.fx("Rs. 1,00,000 in euros", "INR"))
         assertEquals(Triple(1.0, "USD", "INR"), MoneySource.fx("What's the dollar rate today?", "INR"))

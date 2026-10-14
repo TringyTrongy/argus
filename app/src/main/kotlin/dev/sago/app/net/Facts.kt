@@ -23,7 +23,7 @@ interface FactSource {
 
 private fun words(vararg w: String) = Regex("""\b(${w.joinToString("|")})\b""", RegexOption.IGNORE_CASE)
 private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
-private val TRAILING = Regex("""\s*\b(today|tonight|tomorrow|now|right now|this week|this weekend|currently|please)\b.*$""", RegexOption.IGNORE_CASE)
+private val TRAILING = Regex("""\s*\b(today|tonight|tomorrow|to day|to night|to morrow|now|right now|this week|this weekend|currently|please)\b.*$""", RegexOption.IGNORE_CASE)
 private fun JsonObject.num(name: String): Double? = get(name)?.takeIf { !it.isJsonNull }?.asDouble
 private fun JsonObject.text(name: String): String? = get(name)?.takeIf { !it.isJsonNull }?.asString
 private fun Double.round0() = Math.round(this).toString()
@@ -36,8 +36,11 @@ class WeatherSource(private val homeCity: () -> String) : FactSource {
 
     override suspend fun lookup(question: String): List<SearchResult> {
         val place = place(question) ?: homeCity().trim().ifEmpty { null } ?: return emptyList()
-        val geo = JsonParser.parseString(Http.getText("https://geocoding-api.open-meteo.com/v1/search?count=1&language=en&format=json&name=${enc(place)}", HEADERS)).asJsonObject
-        val hit = geo.getAsJsonArray("results")?.firstOrNull()?.asJsonObject ?: return emptyList()
+        // "Chennai to morrow" (Parakeet's spelling) is no place: drop words from the end until one is.
+        val hit = candidates(place).firstNotNullOfOrNull { name ->
+            JsonParser.parseString(Http.getText("https://geocoding-api.open-meteo.com/v1/search?count=1&language=en&format=json&name=${enc(name)}", HEADERS))
+                .asJsonObject.getAsJsonArray("results")?.firstOrNull()?.asJsonObject
+        } ?: return emptyList()
         val lat = hit.num("latitude") ?: return emptyList()
         val lon = hit.num("longitude") ?: return emptyList()
         val url = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
@@ -52,6 +55,12 @@ class WeatherSource(private val homeCity: () -> String) : FactSource {
         private val ASKS = words("weather", "forecast", "temperature", "rain(ing|y)?", "humid(ity)?", "umbrella", "hot outside", "cold outside", "sunny", "storm", "monsoon")
         private val PLACE = Regex("""\b(?:in|at|for)\s+([A-Za-z][A-Za-z .'-]{1,40})""", RegexOption.IGNORE_CASE)
         private val HEADERS = mapOf("User-Agent" to DuckDuckGoSearch.USER_AGENT, "Accept" to "application/json")
+
+        /** [place], then shorter by a word from the end, at most three tries. */
+        fun candidates(place: String): List<String> {
+            val words = place.split(' ').filter { it.isNotBlank() }
+            return (words.size downTo maxOf(1, words.size - 2)).map { words.take(it).joinToString(" ") }
+        }
 
         fun place(question: String): String? =
             PLACE.findAll(question).map { it.groupValues[1].replace(TRAILING, "").trim(' ', '?', '.', '!', ',') }

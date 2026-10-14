@@ -197,9 +197,11 @@ class VoiceLoop(
                     // The speaker had paused: the wake word's transcript is the whole utterance.
                     beginListening(preRoll = emptyList(), wake = true)
                     utterance.addAll(handoff.audio)
-                    finishUtterance(given = handoff.text, endNs = handoff.speechEndNs)
+                    finishUtterance(given = handoff.text, endNs = handoff.speechEndNs, givenFinal = handoff.final)
                 }
-                else -> beginListening(preRoll = handoff.audio, adopted = handoff.stream, wake = true)
+                // Mid-sentence: carry on the open transcript; after Parakeet, keep the audio for the final
+                // pass and let Moonshine show only what comes next.
+                else -> beginListening(preRoll = handoff.audio, adopted = handoff.stream, wake = true, push = !handoff.final)
             }
             loop(mine, frames)
         }, "sago-voice").apply { start() }
@@ -265,12 +267,12 @@ class VoiceLoop(
      * already transcribed it. [wake]: this utterance holds the wake phrase, so everything up to it,
      * however far in, is the room rather than the question.
      */
-    private fun beginListening(preRoll: List<FloatArray>, adopted: MoonshineAsr.Stream? = null, wake: Boolean = false) {
+    private fun beginListening(preRoll: List<FloatArray>, adopted: MoonshineAsr.Stream? = null, wake: Boolean = false, push: Boolean = true) {
         if (stream !== adopted) stream?.close()
         speech.vad.reset()
         wakeLead = wake
         val onText: (String) -> Unit = { _partial.value = stripWake(it) }
-        stream = adopted?.also { it.onText = onText } ?: speech.asr.Stream(onText).also { s -> preRoll.forEach { s.push(it) } }
+        stream = adopted?.also { it.onText = onText } ?: speech.asr.Stream(onText).also { s -> if (push) preRoll.forEach { s.push(it) } }
         utterance.clear()
         utterance.addAll(preRoll)
         listenStartNs = System.nanoTime()
@@ -326,7 +328,7 @@ class VoiceLoop(
     private fun stripWake(text: String) = if (wakeLead) WakePhrase.strip(text, Int.MAX_VALUE) else WakePhrase.strip(text)
 
     /** Ends the utterance with its transcript ([given] when the wake word already finished it) and answers. */
-    private fun finishUtterance(given: String? = null, endNs: Long? = null) {
+    private fun finishUtterance(given: String? = null, endNs: Long? = null, givenFinal: Boolean = false) {
         lastUtterance = utterance.toList()
         synchronized(recent) {
             recent.addLast(lastUtterance)
@@ -349,7 +351,7 @@ class VoiceLoop(
             return
         }
         // The words themselves come from Parakeet when it is loaded: far fewer mistakes on the phone.
-        val heardText = speech.finalTranscript(lastUtterance, moonshine) ?: moonshine
+        val heardText = WakePhrase.tidy((if (givenFinal) null else speech.finalTranscript(lastUtterance, moonshine)) ?: moonshine)
         heardMs = (System.nanoTime() - speechEndNs) / 1e6
         if (heardText.isBlank()) {
             _events.tryEmit(VoiceEvent.NotHeard)

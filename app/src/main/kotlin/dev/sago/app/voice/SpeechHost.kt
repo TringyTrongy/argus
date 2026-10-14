@@ -232,6 +232,13 @@ class SpeechHost(private val context: Context, private val settings: Settings, p
         }
     }
 
+    /** Parakeet is loaded, so it can listen for "Hey Sago" too. */
+    val parakeetReady: Boolean get() = parakeet != null
+
+    /** A wake-word window's text from Parakeet, or null without it. Wake thread; no log (it hears the room). */
+    fun wakeTranscript(frames: List<FloatArray>): String? =
+        parakeet?.let { p -> runCatching { p.transcribe(concat(frames)) }.onFailure { Log.e(TAG, "Parakeet failed on a wake window", it) }.getOrNull() }
+
     private fun concat(frames: List<FloatArray>): FloatArray {
         val out = FloatArray(frames.sumOf { it.size })
         var i = 0

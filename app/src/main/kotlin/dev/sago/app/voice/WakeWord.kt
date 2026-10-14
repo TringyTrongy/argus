@@ -24,7 +24,8 @@ enum class WakeState { OFF, MISSING_MODEL, PAUSED, LISTENING }
  * the name is lost), the audio of the window so far, and how loudly the phrase was said. The
  * transcript comes along so nothing is transcribed twice: the [stream] still open mid-sentence, or
  * the finished [text] when the speaker had already paused (with when their speech ended). With
- * neither, the voice loop transcribes [audio] again.
+ * neither, the voice loop transcribes [audio] again, unless [final]: Parakeet, the final
+ * transcriber, already read it, and will read it again with the rest of the question.
  */
 class WakeHandoff(
     val levelDb: Double,
@@ -33,13 +34,17 @@ class WakeHandoff(
     val audio: List<FloatArray>,
     val stream: MoonshineAsr.Stream?,
     val text: String?,
+    val final: Boolean,
     val speechEndNs: Long,
 )
 
 /**
  * "Hey Sago", always on while enabled. The speech recogniser that answers questions also listens
- * for its name: every stretch of speech opens a short window that Moonshine transcribes (biased
- * toward "Sago"), and [WakePhrase] looks for the greeting and the name in the text.
+ * for its name: every stretch of speech opens a short window, and [WakePhrase] looks for the
+ * greeting and the name in its text. Parakeet transcribes the window once, when the speaker pauses
+ * or after 3 s: it spelled the name right where Moonshine wrote "He's a go", and one pass costs less
+ * than Moonshine's continuous one. Until Parakeet is loaded (or without it), Moonshine transcribes
+ * as the window grows, biased toward "Sago".
  *
  * It replaced a 3.3M-parameter keyword spotter that heard none of the owner's "Hey Argus" attempts
  * in a day of logs, loud and clear ones included. Silero VAD keeps the recogniser off in silence,
@@ -113,13 +118,13 @@ class WakeWord(
         synchronized(micLock) { mic?.stop(); mic = null }
     }
 
-    /** One stretch of speech being transcribed. */
-    private inner class Window(seed: Collection<FloatArray>) {
+    /** One stretch of speech being transcribed: live by Moonshine, or by Parakeet when it ends. */
+    private inner class Window(seed: Collection<FloatArray>, val live: Boolean) {
         val audio = ArrayList<FloatArray>(seed)
         @Volatile var text = ""
         /** Partial transcripts in a row that contained the phrase. */
         @Volatile var hits = 0
-        val stream: MoonshineAsr.Stream = speech.asr.Stream { t ->
+        val stream: MoonshineAsr.Stream? = if (!live) null else speech.asr.Stream { t ->
             text = t
             hits = if (WakePhrase.heard(t)) hits + 1 else 0
         }
@@ -130,8 +135,9 @@ class WakeWord(
         init { push(seed) }
 
         fun push(frames: Collection<FloatArray>) {
+            val s = stream ?: return
             val t0 = System.nanoTime()
-            for (f in frames) stream.push(f)
+            for (f in frames) s.push(f)
             asrNs += System.nanoTime() - t0
         }
 
@@ -149,9 +155,10 @@ class WakeWord(
         /** The phrase's loudness: the louder half of its last second of speech, i.e. its vowels. */
         fun level(): Double = speechDb.sortedDescending().take(maxOf(1, speechDb.size / 2)).average().takeIf { !it.isNaN() } ?: -40.0
 
+        /** The window's whole text: Moonshine's, flushed, or Parakeet's single pass. */
         fun finish(): String {
             val t0 = System.nanoTime()
-            text = stream.finish()
+            text = stream?.finish() ?: speech.wakeTranscript(audio).orEmpty()
             asrNs += System.nanoTime() - t0
             return text
         }
@@ -186,7 +193,7 @@ class WakeWord(
                         continue
                     }
                     // Speech: transcribe from a little before it (the VAD rises a few frames into "Hey").
-                    window = Window(recent.toList())
+                    window = Window(recent.toList(), live = !speech.parakeetReady)
                     recent.clear()
                     continue
                 }
@@ -208,7 +215,7 @@ class WakeWord(
                     // Take the mic for the voice loop, unless a stop() got there first and closed it.
                     val claimed = synchronized(micLock) { (running && mic === capture).also { if (it) mic = null } }
                     if (!claimed) {
-                        w.stream.close()
+                        w.stream?.close()
                         break
                     }
                     running = false
@@ -217,22 +224,23 @@ class WakeWord(
                     val endNs = System.nanoTime() - (silentMs + frames.size * FRAME_MS) * 1_000_000L
                     Log.i(TAG, "Wake: \"%s\" (%d ms of audio, level %.0f dBFS, transcribing took %.0f ms, %s)".format(
                         w.text, w.ms, w.level(), w.asrNs / 1e6, if (ended) "after a pause" else "mid-sentence"))
-                    if (finished) w.stream.close()
+                    if (finished) w.stream?.close()
                     val handoff = WakeHandoff(
                         w.level(), capture, frames, w.audio.toList(),
                         stream = if (finished) null else w.stream,
                         // A full window was cut mid-sentence: its text is only part of the question.
                         text = if (finished && ended) w.text else null,
+                        final = !w.live,
                         speechEndNs = endNs,
                     )
                     scope.launch { if (!onWake(handoff)) rejected(handoff) }
                     break
                 }
                 if (WakePhrase.nearMiss(w.text)) Log.i(TAG, "Wake: near miss \"%s\" (%d ms)".format(w.text, w.ms))
-                w.stream.close()
+                w.stream?.close()
                 // Long talk goes on in a new window that repeats the last second, so a "Hey Sago"
                 // across the cut is still heard whole.
-                if (full && !ended) window = Window(w.audio.takeLast(OVERLAP_FRAMES))
+                if (full && !ended) window = Window(w.audio.takeLast(OVERLAP_FRAMES), live = !speech.parakeetReady)
                 if (System.nanoTime() - reportNs > REPORT_NS) {
                     Log.i(TAG, "Wake: %d windows, %.0f s of speech transcribed in %.1f s".format(windows, audioMs / 1000.0, asrNs / 1e9))
                     windows = 0; audioMs = 0; asrNs = 0; reportNs = System.nanoTime()

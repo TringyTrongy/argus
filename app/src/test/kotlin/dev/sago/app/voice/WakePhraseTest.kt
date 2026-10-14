@@ -54,6 +54,13 @@ class WakePhraseTest {
         assertEquals("Hey Tom, call me.", WakePhrase.stripLoose("Hey Tom, call me."))
     }
 
+    @Test fun tidiesParakeetSpellings() {
+        assertEquals("What's the weather in Chennai tomorrow?", WakePhrase.tidy("What's the weather in Chennai to morrow?"))
+        assertEquals("What's \$100 in rupees", WakePhrase.tidy("What's\$100 in rupees"))
+        assertEquals("I want to dance tonight", WakePhrase.tidy("I want to dance to night"))
+        assertEquals("Go to Mumbai today", WakePhrase.tidy("Go to Mumbai today"))
+    }
+
     @Test fun recognisesAWakePhraseFragment() {
         assertTrue(WakePhrase.isOnlyWake("Sago."))
         assertTrue(WakePhrase.isOnlyWake("Hey."))

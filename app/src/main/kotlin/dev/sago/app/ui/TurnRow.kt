@@ -1,5 +1,7 @@
 package dev.sago.app.ui
 
+import dev.sago.app.chat.Formulas
+
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -116,14 +118,14 @@ private fun TurnText(turn: Turn, latest: Boolean) {
     if (turn.text.isEmpty()) return
     val cut = turn.spokenChars?.takeIf { turn.status == TurnStatus.INTERRUPTED && it in 1 until turn.text.length }
     if (cut == null) {
-        Text(turn.text, style = style, color = color)
+        Text(Formulas.forDisplay(turn.text), style = style, color = color)
         return
     }
     // Interrupted: the spoken part as usual, an orange cut mark, the unspoken tail dimmed (kept, not retracted).
     val text = buildAnnotatedString {
-        append(turn.text.substring(0, cut))
+        append(Formulas.forDisplay(turn.text.substring(0, cut)))
         appendInlineContent(CUT, "|")
-        withStyle(SpanStyle(color = scheme.onSurfaceVariant.copy(alpha = 0.72f))) { append(turn.text.substring(cut)) }
+        withStyle(SpanStyle(color = scheme.onSurfaceVariant.copy(alpha = 0.72f))) { append(Formulas.forDisplay(turn.text.substring(cut))) }
     }
     val mark = scheme.primary
     Text(

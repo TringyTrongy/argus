@@ -91,7 +91,7 @@ fun AssistOverlay(
     val turns = ui.conversation.turns.drop(fromTurn)
     val question = if (ui.voice == VoiceState.LISTENING && ui.partial.isNotBlank()) ui.partial + "…"
     else turns.lastOrNull { it.speaker == Speaker.USER }?.text
-    val answer = turns.lastOrNull { it.speaker == Speaker.SAGO }?.text
+    val answer = turns.lastOrNull { it.speaker == Speaker.SAGO }?.text?.let(dev.sago.app.chat.Formulas::forDisplay)
     val thinking = ui.activity != Activity.IDLE || ui.voice == VoiceState.THINKING || ui.voice == VoiceState.SPEAKING
     val live = ui.voice == VoiceState.LISTENING || ui.voice == VoiceState.SPEAKING
     val caption = when {

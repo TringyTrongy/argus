@@ -62,6 +62,14 @@ object WakePhrase {
         return -1
     }
 
+    /**
+     * Parakeet's spellings that trip up what reads the question: "to morrow" (a weather lookup for a
+     * place called "Chennai to morrow"), "What's$100" with the amount glued on.
+     */
+    fun tidy(text: String): String = text
+        .replace(Regex("""\bto (morrow|day|night)\b""", RegexOption.IGNORE_CASE)) { "to" + it.groupValues[1] }
+        .replace(Regex("""(?<=[A-Za-z'])(?=[$₹€£]\d)"""), " ")
+
     /** True when [text] contains the wake phrase. */
     fun heard(text: String): Boolean = end(text) >= 0
 

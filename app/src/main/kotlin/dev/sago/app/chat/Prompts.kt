@@ -16,6 +16,7 @@ object Prompts {
             ${if (canSearch) SEARCH else NO_SEARCH}
             Answer first, in one or two short sentences. No filler, no preamble, no follow-up offers.
             Your replies are spoken aloud: no markdown, no bullet points, no emoji, no URLs; write numbers and units the way you'd say them.
+            Never use LaTeX or dollar-sign math. Write formulas as plain text, like H2O, CO2 or x^2 + 1.
             When the user shares an image or a screenshot, answer about what is in it.
             If the user asks for more detail, give it.
             Today is $today.

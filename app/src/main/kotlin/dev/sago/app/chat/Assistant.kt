@@ -88,6 +88,8 @@ class Assistant(
         val onComplete: (ok: Boolean) -> Unit = {},
     )
 
+    private val debuggable = context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+
     /** The turn in flight. A new turn waits for it, e.g. after a barge-in cancelled it. */
     private var job: Job? = null
 
@@ -104,6 +106,8 @@ class Assistant(
             stopRequested = false
             interruptedAt = null
             val reply = Turn(speaker = Speaker.SAGO, text = "", status = TurnStatus.STREAMING)
+            // Development builds: the reply exactly as streamed, to check against what is stored and spoken.
+            val pieces = StringBuilder()
             var ok = false
             try {
                 val imageFile = image?.let { importImage(it) } ?: screen?.screenshot?.let { saveImage(it) }
@@ -174,6 +178,7 @@ class Assistant(
                     if (full.isNotEmpty()) add(Part.Text(full))
                 }
                 val onText: (String) -> Unit = { delta ->
+                    if (debuggable) synchronized(pieces) { pieces.append(delta).append('|') }
                     store.updateTurn(reply.id) { it.copy(text = (it.text + delta).trimStart()) }
                     hooks?.onDelta?.invoke(delta)
                 }
@@ -237,6 +242,10 @@ class Assistant(
                     store.updateTurn(reply.id, persist = true) { it.copy(status = TurnStatus.FAILED, error = t.message ?: t::class.simpleName) }
                 }
             } finally {
+                if (debuggable) {
+                    Log.i(TAG, "Reply pieces: ${synchronized(pieces) { pieces.toString() }}")
+                    Log.i(TAG, "Reply stored: ${store.current.value.turns.find { it.id == reply.id }?.text}")
+                }
                 synchronized(notes) { notes.remove(reply.id) }
                 if (retracting?.first == reply.id) forget(reply.id)
                 questionOf.remove(reply.id)
@@ -299,6 +308,30 @@ class Assistant(
         retracting = null
         store.removeTurns(setOf(question, replyId))
         runCatching { engine.run { dropChat() } }
+    }
+
+    /**
+     * Development builds: [prompt] in a fresh, greedy conversation (no history), logging the text
+     * exactly as streamed, piece by piece, and joined. For checking what the model writes against
+     * what reaches the screen and the voice.
+     */
+    fun probe(prompt: String, withHistory: Boolean = false) {
+        scope.launch {
+            runCatching {
+                engine.run { e ->
+                    dropChat()
+                    val pieces = ArrayList<String>()
+                    // With the open conversation's history prefilled, as a real turn has it.
+                    val history = if (withHistory) historyOf(store.current.value) else emptyList()
+                    e.newChat(ChatSpec(systemPrompt = Prompts.system(canSearch = false), maxOutputTokens = 160, history = history, prefillOnCreate = withHistory)).use { c ->
+                        val r = c.send(listOf(Part.Text(prompt))) { pieces += it }
+                        Log.i(TAG, "Probe (MTP ${if (engine.speculative) "on" else "off"}, history ${history.size} messages, ${pieces.size} pieces): \"${r.text}\"")
+                        Log.i(TAG, "Probe pieces: ${pieces.joinToString("|")}")
+                    }
+                }
+            }.onFailure { Log.e(TAG, "Probe failed", it) }
+            prepare()
+        }
     }
 
     /** Adds voice timings to a reply, now or, if it is still being written, when it finishes. */
