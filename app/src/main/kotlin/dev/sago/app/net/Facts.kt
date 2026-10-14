@@ -225,28 +225,51 @@ class NewsSource(private val locale: () -> Locale = Locale::getDefault) : FactSo
     }
 }
 
-/** Exchange rates (Frankfurter, from the European Central Bank) and crypto spot prices (Coinbase). */
-class MoneySource(private val home: () -> String = { runCatching { java.util.Currency.getInstance(Locale.getDefault()).currencyCode }.getOrDefault("USD") }) : FactSource {
-    override val name = "Frankfurter / Coinbase"
+private val HOME_CURRENCY: () -> String = { runCatching { java.util.Currency.getInstance(Locale.getDefault()).currencyCode }.getOrDefault("USD") }
+private val MONEY_HEADERS = mapOf("User-Agent" to DuckDuckGoSearch.USER_AGENT, "Accept" to "application/json")
 
-    override fun handles(question: String) = crypto(question) != null || fx(question, home()) != null
+/** Crypto spot prices from Coinbase, in the phone's currency. */
+class CryptoSource(private val home: () -> String = HOME_CURRENCY) : FactSource {
+    override val name = "Coinbase"
+
+    override fun handles(question: String) = MoneySource.crypto(question) != null
 
     override suspend fun lookup(question: String): List<SearchResult> {
-        val headers = mapOf("User-Agent" to DuckDuckGoSearch.USER_AGENT, "Accept" to "application/json")
-        crypto(question)?.let { coin ->
-            val cur = home()
-            val json = JsonParser.parseString(Http.getText("https://api.coinbase.com/v2/prices/$coin-$cur/spot", headers)).asJsonObject
-            val amount = json.getAsJsonObject("data")?.text("amount")?.toDoubleOrNull() ?: return emptyList()
-            return listOf(SearchResult("$coin price", "coinbase.com", LocalDate.now().toString(), "1 $coin is ${money(amount, cur)} (Coinbase spot price)."))
-        }
+        val coin = MoneySource.crypto(question) ?: return emptyList()
+        val cur = home()
+        val json = JsonParser.parseString(Http.getText("https://api.coinbase.com/v2/prices/$coin-$cur/spot", MONEY_HEADERS)).asJsonObject
+        val amount = json.getAsJsonObject("data")?.text("amount")?.toDoubleOrNull() ?: return emptyList()
+        return listOf(SearchResult("$coin price", "coinbase.com", LocalDate.now().toString(), "One $coin is ${MoneySource.spoken(amount, cur)} (Coinbase spot price)."))
+    }
+}
+
+/**
+ * Exchange rates from Frankfurter (the European Central Bank's daily reference rates). Amounts are
+ * written as they should be said, whole units and currency names: given "9,528.00 INR", E2B said
+ * "nine thousand six hundred rupees" on the phone.
+ */
+class MoneySource(private val home: () -> String = HOME_CURRENCY) : FactSource {
+    override val name = "the European Central Bank"
+
+    override fun handles(question: String) = crypto(question) == null && fx(question, home()) != null
+
+    override suspend fun lookup(question: String): List<SearchResult> {
         val (amount, from, to) = fx(question, home()) ?: return emptyList()
-        val json = JsonParser.parseString(Http.getText("https://api.frankfurter.dev/v1/latest?base=$from&symbols=$to", headers)).asJsonObject
+        val json = JsonParser.parseString(Http.getText("https://api.frankfurter.dev/v1/latest?base=$from&symbols=$to", MONEY_HEADERS)).asJsonObject
         val rate = json.getAsJsonObject("rates")?.num(to) ?: return emptyList()
-        return listOf(SearchResult("$from to $to", "frankfurter.dev", json.text("date"),
-            "${money(amount, from)} is ${money(amount * rate, to)} (European Central Bank reference rate of ${json.text("date")})."))
+        return listOf(SearchResult("$from to $to", "European Central Bank", json.text("date"),
+            "${spoken(amount, from)} is ${spoken(amount * rate, to)} (reference rate of ${json.text("date")})."))
     }
 
     companion object {
+        /** "100 US dollars", "9,528 Indian rupees", "0.89 euros": whole units from 100 up, as a voice reads them. */
+        fun spoken(v: Double, code: String): String {
+            val number = if (v >= 100) "%,.0f".format(Locale.US, v) else "%,.2f".format(Locale.US, v).removeSuffix(".00")
+            val unit = runCatching { java.util.Currency.getInstance(code).getDisplayName(Locale.ENGLISH) }.getOrDefault(code)
+            val plural = if (v == 1.0 || unit.endsWith("s") || unit.endsWith("Yen") || unit.endsWith("Yuan")) unit else "${unit}s"
+            return "$number ${plural.replace("US Dollar", "US dollar").replace("Rupee", "rupee").replace("Euro", "euro").replace("Pound", "pound").replace("Dollar", "dollar")}"
+        }
+
         private val COINS = mapOf("bitcoin" to "BTC", "btc" to "BTC", "ethereum" to "ETH", "ether" to "ETH", "eth" to "ETH", "solana" to "SOL", "dogecoin" to "DOGE")
         private val CURRENCIES = linkedMapOf(
             "us dollars?" to "USD", "dollars?" to "USD", "usd" to "USD", "euros?" to "EUR", "eur" to "EUR", "pounds?(?: sterling)?" to "GBP", "gbp" to "GBP",
@@ -283,7 +306,6 @@ class MoneySource(private val home: () -> String = { runCatching { java.util.Cur
             return null
         }
 
-        private fun money(v: Double, cur: String) = "%,.2f %s".format(Locale.US, v, cur)
 
         private val SYMBOLS = listOf(
             Regex("""\$\s*(\d+(?:\.\d+)?)""") to "dollars", Regex("""₹\s*(\d+(?:\.\d+)?)""") to "rupees",

@@ -138,6 +138,7 @@ class SearchService(private val context: Context, private val settings: Settings
         OfficeholderSource(),
         WeatherSource { settings.homeCity },
         MoneySource(),
+        CryptoSource(),
         NewsSource(),
     )
 

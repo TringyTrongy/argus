@@ -83,6 +83,10 @@ class FactsTest {
         assertEquals(Triple(1.0, "INR", "USD"), MoneySource.fx("rupee exchange rate", "INR"))
         assertNull(MoneySource.fx("How much is a coffee?", "INR"))
         assertEquals("BTC", MoneySource.crypto("What's the bitcoin price?"))
+        assertEquals("9,528 Indian rupees", MoneySource.spoken(9528.0, "INR"))
+        assertEquals("100 US dollars", MoneySource.spoken(100.0, "USD"))
+        assertEquals("1 euro", MoneySource.spoken(1.0, "EUR"))
+        assertEquals("0.89 euros", MoneySource.spoken(0.894, "EUR"))
         assertNull(MoneySource.crypto("What is bitcoin?"))
     }
 }
