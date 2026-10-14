@@ -55,7 +55,10 @@ class ScreenTreeTest {
             val root = (doc.documentElement.getElementsByTagName("node").item(0) as XmlElement).let(::fromXml)
             val s = Screen.of(f.nameWithoutExtension, "", 0, root)
             println("==== ${f.name}: ${s.elements.size} elements, ${s.outline().length} chars\n${s.outline()}\n")
-            System.getenv("SAGO_TAPS")?.split('|')?.forEach { said ->
+            File(dir, "${f.nameWithoutExtension}.outline.txt").writeText(s.outline(ids = true))
+            System.getenv("SAGO_TAPS")?.split("|")?.forEach { said ->
+                val rule = (if (Screen.SEARCH_TARGET.matches(said)) s.searchField() else null) ?: s.nth(said)
+                if (rule != null) { println("tap \"$said\" -> rule ${rule.n}. ${rule.label}"); return@forEach }
                 val hit = Match.best(said, s.elements.filter { it.clickable }) { it.label } ?: Match.best(said, s.elements, threshold = 80) { it.label }
                 val part = hit?.parts?.takeIf { it.size > 1 }?.let { p -> Match.best(said, p, threshold = 78) { it.first } }?.takeIf { p -> Screen.sideBySide(p.second, hit.parts.map { it.second }) }
                 println("tap \"$said\" -> ${hit?.let { "${it.n}. ${it.label}" } ?: "model picks"}${part?.let { " at part \"${it.first}\" [${it.second.left},${it.second.top}]" }.orEmpty()}")
@@ -72,6 +75,7 @@ class ScreenTreeTest {
             text = attr("text"), desc = attr("content-desc"), hint = attr("hint"), cls = cls,
             clickable = e.getAttribute("clickable") == "true", checkable = e.getAttribute("checkable") == "true", checked = e.getAttribute("checked") == "true",
             editable = cls.endsWith("EditText"), scrollable = e.getAttribute("scrollable") == "true", password = e.getAttribute("password") == "true",
+            id = attr("resource-id")?.substringAfter(":id/"),
             left = b[0], top = b[1], right = b[2], bottom = b[3], children = kids,
         )
     }

@@ -16,6 +16,8 @@ class UiNode(
     val scrollable: Boolean = false,
     val password: Boolean = false,
     val state: String? = null,
+    /** The view's resource name without its package ("search_query"): a hint at what an unlabelled thing is. */
+    val id: String? = null,
     val left: Int = 0,
     val top: Int = 0,
     val right: Int = 0,
@@ -38,17 +40,60 @@ class Element(
 
 /** What is on screen in the app the user is looking at (Sago's own overlay left out). */
 class Screen(val app: String, val pkg: String, val windowId: Int, val elements: List<Element>, val scrollables: List<UiNode>) {
-    /** The elements as the model reads them: "3. button: Subscribe". */
-    fun outline(limit: Int = OUTLINE_CHARS): String = buildString {
+    /** The elements as the model reads them: "3. button: Subscribe". [ids]: with the view's id, for picking. */
+    fun outline(limit: Int = OUTLINE_CHARS, ids: Boolean = false): String = buildString {
         for (e in elements) {
-            val line = "${e.n}. ${e.kind}: ${e.label}${e.state?.let { " ($it)" }.orEmpty()}\n"
+            val id = e.node.id?.takeIf { ids }?.let { " [$it]" }.orEmpty()
+            val line = "${e.n}. ${e.kind}: ${e.label}${e.state?.let { " ($it)" }.orEmpty()}$id\n"
             if (length + line.length > limit) break
             append(line)
         }
     }.trimEnd()
 
+    /**
+     * "The second video", "the first result": the nth of the screen's big tappable things (cards, list
+     * rows) in reading order, so a card's channel icon or menu button doesn't count. Null if [target]
+     * has no position in it.
+     */
+    fun nth(target: String): Element? {
+        val m = ORDINAL.find(target) ?: return null
+        val tappable = elements.filter { it.clickable && !it.editable }
+        // Something covering most of the screen is a container, not an item.
+        val screenArea = elements.maxOfOrNull { it.node.right }?.let { w -> w.toLong() * (elements.maxOf { it.node.bottom }) } ?: return null
+        // Items are counted in the main list when there is one: the search box above Settings' list isn't its first option.
+        val list = scrollables.maxByOrNull { it.area }
+        val sized = tappable.filter { e ->
+            e.node.area < screenArea / 2 &&
+                (list == null || (e.node.left >= list.left && e.node.right <= list.right && e.node.top >= list.top && e.node.bottom <= list.bottom))
+        }
+        val biggest = sized.maxOfOrNull { it.node.area } ?: return null
+        val items = sized.filter { it.node.area * 10 >= biggest * 4 }
+        return when (val w = m.groupValues[1].lowercase()) {
+            "last" -> items.lastOrNull()
+            else -> items.getOrNull(ORDINALS.indexOfFirst { w in it.split('|') })
+        }
+    }
+
+    /** The search field: a text box about searching, else the screen's only text box, else a search button. */
+    fun searchField(): Element? {
+        val fields = elements.filter { it.editable }
+        return fields.firstOrNull { it.label.contains("search", ignoreCase = true) || it.node.id?.contains("search") == true }
+            ?: fields.singleOrNull()
+            ?: elements.firstOrNull { it.clickable && it.node.id?.let(SEARCH_ID::containsMatchIn) == true }
+            ?: elements.filter { it.clickable && it.label.contains("search", ignoreCase = true) && !it.label.contains("voice", ignoreCase = true) }.minByOrNull { it.label.length }
+    }
+
     companion object {
         const val OUTLINE_CHARS = 3000
+
+        private val ORDINALS = listOf("first|1st|top", "second|2nd", "third|3rd", "fourth|4th", "fifth|5th", "sixth|6th", "seventh|7th", "eighth|8th")
+        private val ORDINAL = Regex(
+            """\b(first|1st|top|second|2nd|third|3rd|fourth|4th|fifth|5th|sixth|6th|seventh|7th|eighth|8th|last)\s+(video|result|item|post|link|article|song|track|story|one|email|mail|message|chat|conversation|option|row|entry|listing|product|reel|short|news|headline|card)s?\b""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val SEARCH_ID = Regex("""search.*(query|box|bar|field|src|edit|text|input|plate)|^search$""")
+        /** "Tap the search bar". */
+        val SEARCH_TARGET = Regex("""^(the )?(search|search ?bar|search box|search field)$""", RegexOption.IGNORE_CASE)
 
         /** Lists [root]'s elements in reading order. */
         fun of(app: String, pkg: String, windowId: Int, root: UiNode): Screen {

@@ -84,12 +84,16 @@ class Actions(
     }
 
     private suspend fun find(target: String, said: String, screen: Screen): Element? {
-        // By name first: instant, and right whenever the user reads the label off the screen.
+        // Rules first: instant. The model, given the list, took the first video's channel icon for "the
+        // second video" and voice search for "the search bar" on the phone.
+        if (Screen.SEARCH_TARGET.matches(target)) screen.searchField()?.let { return it }
+        screen.nth(target)?.let { return it }
+        // By name: right whenever the user reads the label off the screen.
         Match.best(target, screen.elements.filter { it.clickable }) { it.label }?.let { return it }
         Match.best(target, screen.elements, threshold = 80) { it.label }?.let { return it }
         // "The second video", "the red one": the model reads the list and picks.
         if (screen.elements.isEmpty()) return null
-        val n = pick(said, screen.outline()) ?: return null
+        val n = pick(said, screen.outline(ids = true)) ?: return null
         return screen.elements.firstOrNull { it.n == n }
     }
 

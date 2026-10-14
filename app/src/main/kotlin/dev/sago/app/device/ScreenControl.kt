@@ -78,6 +78,7 @@ object ScreenControl {
                 text = n.text?.toString(), desc = n.contentDescription?.toString(), hint = n.hintText?.toString(),
                 cls = n.className?.toString().orEmpty(), clickable = n.isClickable, checkable = n.isCheckable, checked = n.isChecked,
                 editable = n.isEditable, scrollable = n.isScrollable, password = n.isPassword, state = n.stateDescription?.toString(),
+                id = n.viewIdResourceName?.substringAfter(":id/"),
                 left = r.left, top = r.top, right = r.right, bottom = r.bottom, children = kids, handle = n,
             )
         }

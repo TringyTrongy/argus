@@ -416,6 +416,16 @@ class Assistant(
         return result
     }
 
+    /** Development builds: which element the model picks for [said] on a screen listed in [outline]. */
+    fun debugPick(said: String, outline: String) {
+        scope.launch {
+            val t0 = System.nanoTime()
+            val n = pickElement(said, outline)
+            Log.i(TAG, "Pick test: \"$said\" -> $n: ${outline.lines().firstOrNull { it.startsWith("$n. ") }} (%.0f ms)".format((System.nanoTime() - t0) / 1e6))
+            prepare()
+        }
+    }
+
     /** Which numbered element of [outline] the user meant: one short greedy answer from a throwaway conversation. */
     private suspend fun pickElement(said: String, outline: String): Int? {
         if (engine.state.value is EngineState.Loading) withTimeoutOrNull(LOAD_WAIT_MS) { engine.state.first { it !is EngineState.Loading } }
@@ -599,7 +609,9 @@ class Assistant(
         /** Pages without readable text: videos and social posts. */
         val UNREADABLE = listOf("youtube.com", "youtu.be", "instagram.com", "facebook.com", "x.com", "twitter.com", "tiktok.com")
         val gson = com.google.gson.Gson()
-        const val PICK_PROMPT = "You match what the user said to one element on their phone's screen. Reply with that element's number only, or 0 if none fits."
+        const val PICK_PROMPT = "You match what the user said to one element on their phone's screen. The elements are listed top to bottom, " +
+            "some with the app's name for them in brackets. \"The second video\" means the second element that is a video, counting only those. " +
+            "Reply with that element's number only, or 0 if none fits."
 
         /** One argument only: small models pass single-argument calls far more reliably (research §7). */
         /** One argument, a number from the result list: easier for a small model than a URL. */

@@ -183,6 +183,19 @@ class AppGraph(context: Context) {
                 IntentFilter("dev.sago.app.SHOW"),
                 Context.RECEIVER_EXPORTED,
             )
+            // `adb shell am broadcast -a dev.sago.app.PICK --es said "tap the first video" --es file <outline in files/>`:
+            // which element the model picks on a screen listed the way screen control lists it.
+            context.registerReceiver(
+                object : BroadcastReceiver() {
+                    override fun onReceive(c: Context, i: Intent) {
+                        val said = i.getStringExtra("said") ?: return
+                        val file = File(context.getExternalFilesDir(null), i.getStringExtra("file") ?: return)
+                        assistant.debugPick(said, file.readText())
+                    }
+                },
+                IntentFilter("dev.sago.app.PICK"),
+                Context.RECEIVER_EXPORTED,
+            )
             // `adb shell am broadcast -a dev.sago.app.READ_PAGE --es url https://...`: what the page reader gets.
             context.registerReceiver(
                 object : BroadcastReceiver() {
