@@ -75,6 +75,16 @@ object WakePhrase {
         return if (at < 0) text.trim() else text.substring(at).trimStart(' ', ',', '.', '!', '?', ';', ':', '-').trim()
     }
 
+    /**
+     * For a transcript known to start with the wake phrase but spelt by a model without the name
+     * bias (Parakeet: "Hey Sego," "Hi Saygo."): drops a leading greeting and the "s" word after it.
+     */
+    fun stripLoose(text: String): String {
+        val w = words(text)
+        if (w.size < 2 || (w[0].text !in GREETINGS && w[0].text !in WEAK_GREETINGS) || w[1].text.firstOrNull() !in setOf('s', 'z', 'c')) return text.trim()
+        return text.substring(w[1].end).trimStart(' ', ',', '.', '!', '?', ';', ':', '-').trim()
+    }
+
     /** Only greetings and the name, e.g. "Sago." or "Hey." caught on its own after a wake: not a question. */
     fun isOnlyWake(text: String): Boolean {
         val w = words(text)

@@ -298,7 +298,7 @@ class VoiceLoop(
         if (heardSpeech) silenceMs = if (p < 0.35f || !near) silenceMs + FRAME_MS else 0
         val elapsedMs = (System.nanoTime() - listenStartNs) / 1_000_000
         when {
-            endRequested || (heardSpeech && silenceMs >= hangoverMs) || elapsedMs > MAX_UTTERANCE_MS -> finishUtterance()
+            endRequested || (heardSpeech && silenceMs >= endSilenceMs()) || elapsedMs > MAX_UTTERANCE_MS -> finishUtterance()
             !heardSpeech && elapsedMs > (if (quiet) WAKE_NO_SPEECH_MS else NO_SPEECH_MS) -> {
                 if (!quiet) _events.tryEmit(VoiceEvent.NotHeard)
                 endSession()
@@ -309,28 +309,57 @@ class VoiceLoop(
     /** This utterance began with the wake word's window (voice thread). */
     private var wakeLead = false
 
+    /** The last few utterances' audio, for the development ASR benchmark; never saved. */
+    private val recent = java.util.ArrayDeque<List<FloatArray>>()
+
+    /** Debug builds: runs every recognizer on the last few things the user said and logs the results. */
+    fun benchmarkAsr() {
+        val clips = synchronized(recent) { recent.toList() }.mapIndexed { i, frames ->
+            val out = FloatArray(frames.sumOf { it.size })
+            var at = 0
+            for (f in frames) { f.copyInto(out, at); at += f.size }
+            "utterance ${i + 1}" to out
+        }
+        speech.benchmarkAsr(clips)
+    }
+
     private fun stripWake(text: String) = if (wakeLead) WakePhrase.strip(text, Int.MAX_VALUE) else WakePhrase.strip(text)
 
     /** Ends the utterance with its transcript ([given] when the wake word already finished it) and answers. */
     private fun finishUtterance(given: String? = null, endNs: Long? = null) {
         lastUtterance = utterance.toList()
+        synchronized(recent) {
+            recent.addLast(lastUtterance)
+            while (recent.size > RECENT_UTTERANCES) recent.removeFirst()
+        }
         speakStartNs = 0L
         endpointNs = if (endRequested) 0L else System.nanoTime()
         speechEndNs = endNs ?: (System.nanoTime() - silenceMs * 1_000_000L)
-        val heardText = given ?: stream?.finish().orEmpty()
+        val moonshine = given ?: stream?.finish().orEmpty()
         stream?.close()
         stream = null
+        // "Hey Sago" isn't part of the question. Said alone (with a pause before the question), or
+        // repeated in pieces ("A. August." on the phone when the dark screen gave no sign it had
+        // heard), it means: keep listening. Moonshine decides that: it is biased toward the name.
+        val moonQuestion = stripWake(moonshine)
+        if (moonshine.isNotBlank() && (moonQuestion.isBlank() || (fromWake && WakePhrase.isOnlyWake(moonQuestion)))) {
+            heardMs = (System.nanoTime() - speechEndNs) / 1e6
+            Log.i(TAG, "Heard \"$moonshine\": only the wake phrase, listening for the question")
+            beginListening(preRoll = emptyList())
+            return
+        }
+        // The words themselves come from Parakeet when it is loaded: far fewer mistakes on the phone.
+        val heardText = speech.finalTranscript(lastUtterance, moonshine) ?: moonshine
         heardMs = (System.nanoTime() - speechEndNs) / 1e6
         if (heardText.isBlank()) {
             _events.tryEmit(VoiceEvent.NotHeard)
             endSession()
             return
         }
-        // "Hey Sago" isn't part of the question. Said alone (with a pause before the question), or
-        // repeated in pieces ("A. August." on the phone when the dark screen gave no sign it had
-        // heard), it means: keep listening.
-        val text = stripWake(heardText)
-        if (text.isBlank() || (fromWake && WakePhrase.isOnlyWake(text))) {
+        var text = stripWake(heardText)
+        // Moonshine heard the phrase at the start but Parakeet spelt the name its own way.
+        if (wakeLead && text == heardText.trim() && moonQuestion != moonshine.trim()) text = WakePhrase.stripLoose(heardText)
+        if (text.isBlank()) {
             Log.i(TAG, "Heard \"$heardText\": only the wake phrase, listening for the question")
             beginListening(preRoll = emptyList())
             return
@@ -403,6 +432,16 @@ class VoiceLoop(
         }
     }
 
+    /**
+     * Silence that ends an utterance: longer when the words so far can't be the end of a sentence
+     * ("Who's the", "the capital of"). On the phone "Who's the… Chief Minister… Tamil Nadu" became
+     * three questions.
+     */
+    private fun endSilenceMs(): Int {
+        val last = _partial.value.lowercase().trimEnd(' ', ',', '.', '?', '!').substringAfterLast(' ').replace("'", "")
+        return if (last in DANGLING) UNFINISHED_HANGOVER_MS else hangoverMs
+    }
+
     private fun bargeIn() {
         val speaker = out
         out = null
@@ -410,11 +449,12 @@ class VoiceLoop(
         val spokenChars = speaker?.stop() ?: 0
         speakStartNs = 0L
         val reply = replyId
-        if (silentSoFar && reply != null) {
-            // Sago hasn't said a word, so this is the same question: the user paused mid-sentence and went
-            // on ("Convert one litre into… millilitres" became "Convert one liter into." and "Bismillah.").
-            // Take the half-made answer back and transcribe the whole question again, both parts together.
-            Log.i(TAG, "The user went on after a pause; asking the whole question again")
+        val sinceEndMs = (System.nanoTime() - speechEndNs) / 1_000_000
+        if (reply != null && (silentSoFar || sinceEndMs < CONTINUE_MS)) {
+            // The same question: the user paused mid-sentence and went on ("Convert one litre into…
+            // millilitres" became "Convert one liter into." and "Bismillah."). Sago may have begun to
+            // answer the first half; take that back and transcribe the whole question again.
+            Log.i(TAG, "The user went on %d ms after a pause; asking the whole question again".format(sinceEndMs))
             assistant.retract(reply)
             val earlier = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<FloatArray, Boolean>()).apply { addAll(lastUtterance) }
             beginListening(lastUtterance + preRoll.filterNot { it in earlier })
@@ -438,6 +478,16 @@ class VoiceLoop(
         const val PRE_ROLL_FRAMES = 16 // about half a second
         const val BARGE_IN_MS = 200
         const val TAP_GRACE_MS = 1500L
+        /** Speaking again this soon after a pause continues the question, even over the start of an answer. */
+        const val CONTINUE_MS = 2000L
+        /** Silence that ends an utterance whose last word leaves it unfinished. */
+        const val UNFINISHED_HANGOVER_MS = 1000
+        /** Words a finished question doesn't end on. */
+        val DANGLING = setOf(
+            "the", "a", "an", "of", "to", "in", "on", "at", "for", "with", "from", "by", "about", "into", "than",
+            "and", "or", "but", "so", "because", "if", "that", "is", "are", "was", "were", "my", "your", "his", "her",
+            "their", "our", "whats", "whos", "what", "who", "how", "where", "when", "which", "why", "um", "uh",
+        )
         /** Barge-in must come within this many dB of how loud the user's questions are. */
         const val NEAR_MARGIN_DB = 10.0
         /** While listening, speech more than this far below the speaker's level is the room. */
@@ -446,6 +496,7 @@ class VoiceLoop(
         const val MIN_LEVEL_FRAMES = 10
         const val NO_SPEECH_MS = 7000L
         const val WAKE_NO_SPEECH_MS = 4000L
+        const val RECENT_UTTERANCES = 6
         /** No audio at all for this long while listening: the mic is gone. */
         const val MIC_STARVED_MS = 2000
         const val MAX_UTTERANCE_MS = 30_000L

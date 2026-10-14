@@ -105,6 +105,17 @@ class AppGraph(context: Context) {
             IntentFilter(Intent.ACTION_SCREEN_OFF),
             Context.RECEIVER_NOT_EXPORTED,
         )
+        // Development builds only: `adb shell am broadcast -a dev.sago.app.ASR_BENCH` runs every
+        // speech recognizer on the last few things said and logs speed and text side by side.
+        if (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            context.registerReceiver(
+                object : BroadcastReceiver() {
+                    override fun onReceive(c: Context, i: Intent) = voice.benchmarkAsr()
+                },
+                IntentFilter("dev.sago.app.ASR_BENCH"),
+                Context.RECEIVER_EXPORTED,
+            )
+        }
     }
 }
 

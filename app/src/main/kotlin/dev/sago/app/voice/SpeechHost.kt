@@ -5,6 +5,8 @@ import android.util.Log
 import dev.sago.app.net.NetworkTracker
 import dev.sago.app.settings.Settings
 import dev.sago.core.speech.MoonshineAsr
+import dev.sago.core.speech.ParakeetAsr
+import dev.sago.core.speech.ParakeetStreamingAsr
 import dev.sago.core.speech.SherpaTts
 import dev.sago.core.speech.SileroVad
 import dev.sago.core.speech.SpeechSynth
@@ -61,6 +63,12 @@ class SpeechHost(private val context: Context, private val settings: Settings, p
         private set
     lateinit var tts: SpeechSynth
         private set
+    /**
+     * Parakeet Unified EN 0.6B for final transcripts, once loaded (after the rest, so voice never
+     * waits for it); until then, and without its files, Moonshine's text is final.
+     */
+    @Volatile private var parakeet: ParakeetAsr? = null
+    private val parakeetDir get() = File(dir, PARAKEET)
     /** The voice's output sample rate, learned from its first synthesis. */
     @Volatile var ttsRate = 24000
         private set
@@ -135,6 +143,11 @@ class SpeechHost(private val context: Context, private val settings: Settings, p
                 _voices.value = listVoices()
                 Log.i(TAG, "Speech ready in ${"%.1f".format((System.nanoTime() - t0) / 1e9)} s; voice $voiceLabel at $ttsRate Hz")
                 _state.value = SpeechState.Ready
+                ParakeetAsr(parakeetDir, PARAKEET_THREADS).takeIf { it.isPresent() }?.let { p ->
+                    runCatching { p.load() }
+                        .onSuccess { s -> parakeet = p; Log.i(TAG, "Parakeet loaded in %.1f s".format(s)) }
+                        .onFailure { Log.e(TAG, "Parakeet failed to load; Moonshine's transcripts stay final", it); p.close() }
+                }
             } catch (t: Throwable) {
                 Log.e(TAG, "Speech models failed to load", t)
                 _state.value = SpeechState.Failed(t.message ?: t::class.simpleName.orEmpty())
@@ -167,6 +180,63 @@ class SpeechHost(private val context: Context, private val settings: Settings, p
                 _switching.value = null
             }
         }
+    }
+
+    /**
+     * The final transcript of an utterance from Parakeet, or null when it isn't loaded or fails
+     * (the caller keeps Moonshine's). Runs on the caller's thread: the voice thread, after the
+     * endpoint, so its time is part of the turn's "heard" latency.
+     */
+    fun finalTranscript(frames: List<FloatArray>, moonshine: String): String? {
+        val p = parakeet ?: return null
+        val samples = concat(frames)
+        val t0 = System.nanoTime()
+        val text = runCatching { p.transcribe(samples) }.onFailure { Log.e(TAG, "Parakeet failed", it) }.getOrNull() ?: return null
+        Log.i(TAG, "Transcript: Parakeet %.0f ms for %.1f s: \"%s\" (Moonshine: \"%s\")".format(
+            (System.nanoTime() - t0) / 1e6, samples.size / 16000.0, text, moonshine))
+        return text.takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * Development measurement (adb broadcast, debug builds): each recognizer on the same audio,
+     * including Parakeet's streaming export fed as a live mic would, to see whether the phone can
+     * run it live. The streaming model loads only for this and is freed after.
+     */
+    fun benchmarkAsr(spoken: List<Pair<String, FloatArray>>) {
+        scope.launch(thread) {
+            val streaming = ParakeetStreamingAsr(File(dir, PARAKEET_STREAMING), PARAKEET_THREADS)
+            try {
+                // The sample clip that ships with the model, as a reference, then the user's own words.
+                val samples = File(parakeetDir, "test_wavs").listFiles { f -> f.extension == "wav" }.orEmpty().sorted()
+                    .map { it.name to dev.sago.core.audio.Wav.read(it).resampled(16000).samples }
+                val clips = samples + spoken
+                val loadS = if (streaming.isPresent()) streaming.load() else null
+                Log.i(TAG, "ASR bench: ${clips.size} clips; Parakeet streaming ${loadS?.let { "loaded in %.1f s".format(it) } ?: "missing"}")
+                for ((name, pcm) in clips) {
+                    val secs = pcm.size / 16000.0
+                    val p = parakeet
+                    val off = p?.let { val t0 = System.nanoTime(); it.transcribe(pcm) to (System.nanoTime() - t0) / 1e6 }
+                    val live = loadS?.let { streaming.simulate(pcm) }
+                    val moon = runCatching { asr.transcribe(dev.sago.core.audio.Pcm(pcm, 16000), realtime = false) }.getOrNull()
+                    Log.i(TAG, "ASR bench %s (%.1f s): Parakeet %s | Parakeet live %s | Moonshine %s".format(
+                        name, secs,
+                        off?.let { "%.0f ms \"%s\"".format(it.second, it.first) } ?: "-",
+                        live?.let { "%.0f ms (RTF %.2f) \"%s\"".format(it.second, it.second / 1000 / secs, it.first) } ?: "-",
+                        moon?.let { "%.0f ms \"%s\"".format(it.wallSeconds * 1000, it.text) } ?: "-"))
+                }
+            } catch (t: Throwable) {
+                Log.e(TAG, "ASR bench failed", t)
+            } finally {
+                streaming.close()
+            }
+        }
+    }
+
+    private fun concat(frames: List<FloatArray>): FloatArray {
+        val out = FloatArray(frames.sumOf { it.size })
+        var i = 0
+        for (f in frames) { f.copyInto(out, i); i += f.size }
+        return out
     }
 
     /**
@@ -266,6 +336,9 @@ class SpeechHost(private val context: Context, private val settings: Settings, p
         private const val SAMPLE = "Hi, I'm Sago. I run entirely on your phone, so you can ask me anything, even offline."
         private const val RETIRE_MS = 120_000L
         const val WAKE_NAME = "Sago"
+        const val PARAKEET = "parakeet-unified-en-0.6b-int8"
+        const val PARAKEET_STREAMING = "parakeet-unified-en-0.6b-int8-streaming-1120ms"
+        private const val PARAKEET_THREADS = 4
         private const val ASR_UPDATE_S = 0.25
         private const val TAG = "Sago"
     }

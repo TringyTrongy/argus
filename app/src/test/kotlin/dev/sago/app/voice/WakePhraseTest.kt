@@ -48,6 +48,12 @@ class WakePhraseTest {
         assertFalse(WakePhrase.nearMiss("It was a good page."))
     }
 
+    @Test fun stripsAPhraseSpeltWithoutTheNameBias() {
+        assertEquals("what's the time?", WakePhrase.stripLoose("Hey Sego, what's the time?"))
+        assertEquals("What's the weather?", WakePhrase.stripLoose("What's the weather?"))
+        assertEquals("Hey Tom, call me.", WakePhrase.stripLoose("Hey Tom, call me."))
+    }
+
     @Test fun recognisesAWakePhraseFragment() {
         assertTrue(WakePhrase.isOnlyWake("Sago."))
         assertTrue(WakePhrase.isOnlyWake("Hey."))

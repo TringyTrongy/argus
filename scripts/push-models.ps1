@@ -77,5 +77,18 @@ if ($have -ge 2) {
     }
 }
 
+# Parakeet Unified EN 0.6B: the final transcript of each question (.\scripts\fetch-parakeet.ps1 gets it).
+# The streaming export is only for measuring whether the phone can run it live.
+foreach ($p in @("parakeet-unified-en-0.6b-int8", "parakeet-unified-en-0.6b-int8-streaming-1120ms")) {
+    $dir = "$speech\$p"
+    if (Test-Path "$dir\encoder.int8.onnx") {
+        foreach ($f in @("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt")) {
+            Push-IfMissing "$dir\$f" "$remote/speech/$p/$f"
+        }
+    } else {
+        Write-Host "skip $p (run .\scripts\fetch-parakeet.ps1 first)"
+    }
+}
+
 Open-Pushed $remote
 Write-Host "Done. Open Sago; the notification shows when the model is ready."
