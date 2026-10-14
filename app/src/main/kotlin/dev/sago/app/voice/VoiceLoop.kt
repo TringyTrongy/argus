@@ -277,8 +277,9 @@ class VoiceLoop(
      * already transcribed it. [wake]: this utterance holds the wake phrase, so everything up to it,
      * however far in, is the room rather than the question.
      */
-    private fun beginListening(preRoll: List<FloatArray>, adopted: MoonshineAsr.Stream? = null, wake: Boolean = false, push: Boolean = true) {
+    private fun beginListening(preRoll: List<FloatArray>, adopted: MoonshineAsr.Stream? = null, wake: Boolean = false, push: Boolean = true, verified: Boolean = false) {
         if (stream !== adopted) stream?.close()
+        ownerVerified = verified
         speech.vad.reset()
         wakeLead = wake
         val onText: (String) -> Unit = { _partial.value = stripWake(it) }
@@ -326,6 +327,9 @@ class VoiceLoop(
     /** This utterance began with the wake word's window (voice thread). */
     private var wakeLead = false
 
+    /** "Only my voice": this utterance began as a barge-in that was already judged the owner's. */
+    private var ownerVerified = false
+
     /** The last few utterances' audio, for the development ASR benchmark; never saved. */
     private val recent = java.util.ArrayDeque<List<FloatArray>>()
 
@@ -368,7 +372,9 @@ class VoiceLoop(
         }
         // "Only my voice": someone else's talk is cut out of the question, or the whole utterance
         // ignored when none of it is the owner's.
-        val owners = voiceId.ownersPart(lastUtterance, lastSpeech)
+        // A barge-in already checked: on the phone the same words, with Sago's voice still in the first
+        // half second, scored 0.48 to 0.52 and were ignored.
+        val owners = if (ownerVerified) null else voiceId.ownersPart(lastUtterance, lastSpeech)
         if (owners != null && owners.isEmpty()) {
             if (++othersHeard >= MAX_OTHERS) {
                 Log.i(TAG, "Heard \"$moonshine\" in someone else's voice; ending the turn")
@@ -399,6 +405,17 @@ class VoiceLoop(
         if (text.isBlank()) {
             Log.i(TAG, "Heard \"$heardText\": only the wake phrase, listening for the question")
             beginListening(preRoll = emptyList())
+            return
+        }
+        // "Stop", "never mind", "thanks": nothing for the model to answer.
+        if (Interjections.dismisses(text)) {
+            Log.i(TAG, "Heard \"$text\": nothing to answer; done")
+            endSession()
+            return
+        }
+        if (Interjections.holds(text)) {
+            Log.i(TAG, "Heard \"$text\": waiting for the rest")
+            beginListening(preRoll = emptyList(), verified = ownerVerified)
             return
         }
         _partial.value = ""
@@ -457,8 +474,10 @@ class VoiceLoop(
         )
     }
 
-    /** "Only my voice": a barge-in being checked, with its audio so far (voice thread). */
+    /** "Only my voice": a barge-in being checked, with its speech so far (voice thread). */
     private var bargeCheck: ArrayList<FloatArray>? = null
+    /** The same barge-in's audio, pauses included, for a transcript when it is too short for a voice check. */
+    private val bargeAll = ArrayList<FloatArray>()
     /** After someone else talked over Sago: no barge-in checks until then, so their talk isn't checked every 200 ms. */
     private var bargeQuietUntilNs = 0L
     /** Utterances this session that were someone else's; after a few the session ends (a TV, a conversation nearby). */
@@ -468,14 +487,23 @@ class VoiceLoop(
     private fun watchForBargeIn(frame: FloatArray, p: Float, db: Double) {
         bargeCheck?.let { audio ->
             // Whose voice is it? Collect a second of it, then decide; Sago keeps talking meanwhile.
+            bargeAll.add(frame)
             if (p > 0.5f) { audio.add(frame); bargeMiss = 0 } else if (p < 0.35f) bargeMiss++
             if (audio.size >= BARGE_CHECK_FRAMES || bargeMiss > BARGE_CHECK_MISS) {
                 bargeCheck = null
                 bargeRun = 0
                 bargeMiss = 0
-                if (voiceId.isOwner(audio, "barge-in")) bargeIn()
+                val owner = voiceId.check(audio, "barge-in", easing = VoiceId.OVER_SAGO_EASING)
+                // Too short to tell whose voice: a word meaning stop or wait cuts in; a cough, a knock or
+                // a word of Sago's own leaking past the echo canceller doesn't. On the phone, short
+                // sounds of 0.3 to 0.7 s cut two replies off mid-sentence.
+                val cut = owner ?: speech.finalTranscript(bargeAll, "")?.let { said ->
+                    Interjections.cutsIn(said).also { Log.i(TAG, "Short sound over Sago, \"$said\": ${if (it) "cutting in" else "carrying on"}") }
+                } ?: true
+                bargeAll.clear()
+                if (cut) bargeIn(verified = true)
                 else {
-                    Log.i(TAG, "Talk over Sago in someone else's voice; carrying on")
+                    if (owner == false) Log.i(TAG, "Talk over Sago in someone else's voice; carrying on")
                     bargeQuietUntilNs = System.nanoTime() + BARGE_COOLDOWN_MS * 1_000_000
                 }
             }
@@ -497,6 +525,8 @@ class VoiceLoop(
             Log.i(TAG, "Barge-in at %.0f dBFS (echo floor %.0f, speaker %.0f)".format(db, floorDb, nearDb))
             if (voiceId.active) {
                 bargeCheck = ArrayList(preRoll.toList().takeLast(bargeRun + 2))
+                bargeAll.clear()
+                bargeAll.addAll(preRoll.toList().takeLast(bargeRun + 4))
                 bargeMiss = 0
             } else {
                 bargeIn()
@@ -514,7 +544,7 @@ class VoiceLoop(
         return if (last in DANGLING) UNFINISHED_HANGOVER_MS else hangoverMs
     }
 
-    private fun bargeIn() {
+    private fun bargeIn(verified: Boolean = false) {
         val speaker = out
         out = null
         val silentSoFar = speakStartNs == 0L
@@ -531,12 +561,12 @@ class VoiceLoop(
             Log.i(TAG, "The user went on %d ms after a pause; asking the whole question again".format(sinceEndMs))
             if (reply != null) assistant.retract(reply) else retractOnCreate = true
             val earlier = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<FloatArray, Boolean>()).apply { addAll(lastUtterance) }
-            beginListening(lastUtterance + preRoll.filterNot { it in earlier })
+            beginListening(lastUtterance + preRoll.filterNot { it in earlier }, verified = verified)
             return
         }
         replyId?.let { assistant.interrupt(it, spokenChars) } ?: assistant.stop()
         // Keep the onset of the user's speech: it began a few frames before the trigger.
-        beginListening(preRoll.toList())
+        beginListening(preRoll.toList(), verified = verified)
     }
 
     private fun dbfs(frame: FloatArray): Double {

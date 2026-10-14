@@ -146,6 +146,7 @@ class Assistant(
                 // Things to do rather than questions ("open YouTube", "tap Subscribe"): no model needed,
                 // except to pick among things on screen, so this comes before waiting for one.
                 val done = command?.let { actions.run(it, text.trim()) }
+                    ?: if (image == null && screen == null) Clock.answer(text) else null
                 if (done != null) {
                     store.updateTurn(reply.id) { it.copy(text = done) }
                     hooks?.onDelta?.invoke(done)
@@ -236,9 +237,10 @@ class Assistant(
                     val textCarries = (screenText?.length ?: 0) >= RICH_SCREEN_TEXT_CHARS
                     imageFile?.let { add(Part.ImageFile(it, visualBudget = if (textCarries) 70 else 280)) }
                     val body = when {
+                        // Up to four sentences got a 25-second list of every app on the home screen.
                         screenText != null && screen?.asked == true ->
                             "The user is asking about what is on their phone's screen (screenshot attached). What is on it, top to bottom:\n$screenText\n\n" +
-                                "Answer about it in up to four spoken sentences: what it shows and what they can do there. Don't read out the list numbers.\nQuestion: $question"
+                                "Answer in two or three short spoken sentences: first which app or screen it is, then the main thing on it. Don't list everything, and don't read out the list numbers.\nQuestion: $question"
                         screenText != null ->
                             "The user opened you over this screen (screenshot attached). Use it only if the question is about it.\n" +
                                 "Text on the screen:\n$screenText\n\nQuestion: $question"

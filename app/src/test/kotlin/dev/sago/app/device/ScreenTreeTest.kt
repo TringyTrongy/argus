@@ -42,6 +42,20 @@ class ScreenTreeTest {
         assertEquals(2, Match.best("voice search button", s.elements.filter { it.clickable }) { it.label }?.n)
     }
 
+    @Test fun countsVideosPastTheAd() {
+        // YouTube's results for "lofi music" on the phone: an ad first, with an unlabelled row inside it.
+        val ad = box(0, 337, 1272, 1500, desc = "Sponsored – Try Amazon Music Unlimited", cls = "android.view.ViewGroup", clickable = true, kids = listOf(
+            box(0, 1100, 1272, 1380, cls = "android.view.ViewGroup", clickable = true),
+            box(42, 1400, 622, 1490, desc = "Watch", cls = "android.view.ViewGroup", clickable = true),
+        ))
+        val first = box(0, 1520, 1272, 2100, desc = "1 A.M Study Session – 1 hour, 1 minute", cls = "android.view.ViewGroup", clickable = true)
+        val second = box(0, 2120, 1272, 2700, desc = "study with me [pomodoro] – 3 hours", cls = "android.view.ViewGroup", clickable = true)
+        val list = UiNode(cls = "androidx.recyclerview.widget.RecyclerView", scrollable = true, left = 0, top = 309, right = 1272, bottom = 2772, children = listOf(ad, first, second))
+        val s = Screen.of("YouTube", "com.google.android.youtube", 1, box(0, 0, 1272, 2772, cls = "android.widget.FrameLayout", kids = listOf(list)))
+        assertEquals("1 A.M Study Session – 1 hour, 1 minute", s.nth("the first video")?.label)
+        assertEquals("study with me [pomodoro] – 3 hours", s.nth("the second video")?.label)
+    }
+
     /**
      * Development check on real screens: `adb shell uiautomator dump` files in the folder named by
      * SAGO_DUMPS are listed as Sago would read them. Skipped otherwise; the dumps hold personal data

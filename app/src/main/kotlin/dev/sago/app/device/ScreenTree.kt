@@ -27,6 +27,8 @@ class UiNode(
 ) {
     val area: Long get() = (right - left).toLong() * (bottom - top)
     val empty: Boolean get() = right <= left || bottom <= top
+
+    fun inside(o: UiNode): Boolean = left >= o.left && right <= o.right && top >= o.top && bottom <= o.bottom
 }
 
 /**
@@ -62,9 +64,11 @@ class Screen(val app: String, val pkg: String, val windowId: Int, val elements: 
         val screenArea = elements.maxOfOrNull { it.node.right }?.let { w -> w.toLong() * (elements.maxOf { it.node.bottom }) } ?: return null
         // Items are counted in the main list when there is one: the search box above Settings' list isn't its first option.
         val list = scrollables.maxByOrNull { it.area }
+        // "The first video" isn't the ad YouTube puts above the results, nor any button inside that ad.
+        val ads = elements.filter { AD.containsMatchIn(it.label) }.map { it.node }
         val sized = tappable.filter { e ->
-            e.node.area < screenArea / 2 &&
-                (list == null || (e.node.left >= list.left && e.node.right <= list.right && e.node.top >= list.top && e.node.bottom <= list.bottom))
+            e.node.area < screenArea / 2 && ads.none { e.node.inside(it) } &&
+                (list == null || e.node.inside(list))
         }
         val biggest = sized.maxOfOrNull { it.node.area } ?: return null
         val items = sized.filter { it.node.area * 10 >= biggest * 4 }
@@ -91,6 +95,7 @@ class Screen(val app: String, val pkg: String, val windowId: Int, val elements: 
             """\b(first|1st|top|second|2nd|third|3rd|fourth|4th|fifth|5th|sixth|6th|seventh|7th|eighth|8th|last)\s+(video|result|item|post|link|article|song|track|story|one|email|mail|message|chat|conversation|option|row|entry|listing|product|reel|short|news|headline|card)s?\b""",
             RegexOption.IGNORE_CASE,
         )
+        private val AD = Regex("""^(Sponsored|Promoted|Ad)\b|\b(Sponsored|Promoted)\s*[–·•-]""")
         private val SEARCH_ID = Regex("""search.*(query|box|bar|field|src|edit|text|input|plate)|^search$""")
         /** "Tap the search bar". */
         val SEARCH_TARGET = Regex("""^(the )?(search|search ?bar|search box|search field)$""", RegexOption.IGNORE_CASE)

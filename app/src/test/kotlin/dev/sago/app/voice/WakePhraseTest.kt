@@ -12,7 +12,7 @@ class WakePhraseTest {
             // How Moonshine wrote the owner's first two attempts on the phone.
             "Isago.", "He's a go.",
             // How Parakeet wrote the owner's "Hey Sago" once on the phone.
-            "Here, Sago.")) {
+            "Here, Sago.", "His ago.", "Hesago.", "Que sago.")) {
             assertTrue(t, WakePhrase.heard(t))
         }
     }
@@ -23,6 +23,13 @@ class WakePhraseTest {
             "How do I make a sago pudding?", "Hey Sam, go get your shoes", "Okay Sal, go ahead", "Hey, saw go", "")) {
             assertFalse(t, WakePhrase.heard(t))
         }
+    }
+
+    @Test fun takesTheBareNameOnlyWhenItIsAllThatWasSaid() {
+        assertTrue(WakePhrase.isBareName("Sago,"))
+        assertTrue(WakePhrase.isBareName("Sago."))
+        assertFalse(WakePhrase.isBareName("Sago is a starch."))
+        assertFalse(WakePhrase.isBareName("Saga."))
     }
 
     @Test fun stripsTheLeadingPhrase() {

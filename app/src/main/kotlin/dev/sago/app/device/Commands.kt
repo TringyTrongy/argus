@@ -9,7 +9,10 @@ sealed interface Command {
     data class Open(val name: String, val strict: Boolean) : Command
     /** [search]: "open YouTube and search for cats", "search for cats on YouTube". */
     data class SearchIn(val app: String, val query: String) : Command
-    data class Tap(val target: String) : Command
+    /** [play]: "play the second video", said back as "Playing", not "Tapped". */
+    data class Tap(val target: String, val play: Boolean = false) : Command
+    /** "Play despacito": the thing on screen by that name if there is one, else a YouTube search. */
+    data class Play(val what: String) : Command
     data class Type(val text: String, val into: String?, val submit: Boolean) : Command
     data class Scroll(val direction: Direction) : Command
     data class Nav(val action: NavAction) : Command
@@ -28,8 +31,9 @@ object Commands {
     private val LEAD = Regex("""^\s*((hey|hi|okay|ok)\s+)?(sago[,.!]?\s+)?((ok(ay)?|so|now|alright|and)[,.]?\s+)?(please\s+|can you\s+|could you\s+|would you\s+|will you\s+|i want you to\s+|i'd like you to\s+|go ahead and\s+|just\s+)*""", I)
     private val TAIL = Regex("""(\s+(for me|please|now|right now|quickly))*\s*[.!?]*\s*$""", I)
 
-    private val BACK = Regex("""^((go|navigate|move) )?back( a page| one page)?$|^(press|tap|hit|click) (the )?back( button)?$""", I)
-    private val HOME = Regex("""^(go|take me|head) (to (the )?)?home( screen)?$|^(the )?home screen$|^(press|tap|hit|click) (the )?home( button)?$|^(close|exit|leave) (this|the|this app|the app|it)$|^minimi[sz]e (this|it|the app)$""", I)
+    private val BACK = Regex("""^((go|navigate|move|take me) )?back( a page| one page| a screen| one screen)?$|^((go|take me) )?(back )?to the (previous|last) (page|screen)$|^(the )?previous (page|screen)$|^(press|tap|hit|click) (the )?back( button)?$""", I)
+    /** "Go back to the home screen" said nothing but "Going back to the home screen." on the phone: the model's words, nothing done. */
+    private val HOME = Regex("""^(go|head|take me|get me|bring me|return|navigate|switch)( back)?( to)?( the)? home( screen)?$|^(the )?home( screen)?$|^(press|tap|hit|click) (the )?home( button)?$|^(close|exit|leave|quit) (this|the|this app|the app|it|the current app)$|^minimi[sz]e (this|it|the app)$""", I)
     private val RECENTS = Regex("""^(show|open)( me)? (my |the )?recent( apps| applications|s)?$|^(switch|change) apps$""", I)
     private val NOTIFICATIONS = Regex("""^(show|open|pull down|check)( me)? (my |the )?notifications?( shade| panel)?$""", I)
     private val QUICK = Regex("""^(open|show|pull down) (the )?quick settings( panel)?$""", I)
@@ -43,10 +47,16 @@ object Commands {
     private val NOT_TYPING = Regex("""^types?\s+(of|\d|one|two|1|2|i|ii)\b""", I)
     private val SEARCH_IN = Regex("""^(?:search|look) (?:for )?(.+?) (?:on|in|using) (youtube|you tube|google maps|maps|play store|the play store|spotify|amazon|flipkart|chrome)$""", I)
     private val OPEN_SEARCH = Regex("""^(?:open|launch|go to) (.+?) and (?:search|look) (?:for )?(.+)$""", I)
+    /** "Play the second video": something on screen, by its place in the list. */
+    private val PLAY_NTH = Regex("""^(?:play|watch|open|start) ((?:the )?(?:first|second|third|fourth|fifth|sixth|last|top|next|1st|2nd|3rd|4th|5th)(?: one| video| song| result| episode| track| clip| item| link| short)?)$""", I)
+    private val PLAY_IN = Regex("""^(?:play|watch|listen to|put on) (.+?) (?:on|in|using) (youtube|you tube|youtube music|spotify)$""", I)
+    private val PLAY = Regex("""^(?:play|put on|listen to) (?:me |us )?(.+)$""", I)
+    /** "Play a game with me", "play along": not something to look up. */
+    private val NOT_PLAY = Regex("""^(a game|games|a quiz|trivia|with|along|around|20 questions|twenty questions|rock|dumb|hard to get)\b""", I)
     private val OPEN = Regex("""^(open|launch|start|run|load|fire up|bring up|switch to|go to)( up)? (the )?(.+?)( app| application)?$""", I)
 
     /** The question with its "hey Sago, can you" and "for me, please" taken off. */
-    fun core(question: String): String = question.replace(LEAD, "").replace(TAIL, "").trim()
+    fun core(question: String): String = question.replace('’', '\'').replace(LEAD, "").replace(TAIL, "").trim()
 
     fun parse(question: String): Command? {
         val q = core(question)
@@ -67,6 +77,12 @@ object Commands {
             val target = m.groupValues[3].trim()
             // "Press release" is a phrase, not a button.
             if (target.isNotEmpty() && !target.startsWith("release")) return Command.Tap(target)
+        }
+        PLAY_NTH.matchEntire(q)?.let { m -> return Command.Tap(m.groupValues[1], play = true) }
+        PLAY_IN.matchEntire(q)?.let { m -> return Command.SearchIn(m.groupValues[2].trim(), m.groupValues[1].trim()) }
+        PLAY.matchEntire(q)?.let { m ->
+            val what = m.groupValues[1].trim()
+            if (what.isNotEmpty() && !NOT_PLAY.containsMatchIn(what)) return Command.Play(what)
         }
         if (!NOT_TYPING.containsMatchIn(q)) TYPE.matchEntire(q)?.let { m ->
             return Command.Type(m.groupValues[1].trim(), m.groupValues[2].trim().ifEmpty { null }, submit = m.groupValues[3].isNotEmpty())

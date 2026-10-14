@@ -17,7 +17,7 @@ object WakePhrase {
      * for the owner on the phone). "A saga" and "a sago pudding" are ordinary English, so these count
      * only first in the transcript and with the exact name.
      */
-    private val WEAK_GREETINGS = setOf("a", "eh", "heh", "here")
+    private val WEAK_GREETINGS = setOf("a", "eh", "heh", "here", "que")
     /** How Moonshine splits the name in two: "say go", "sa go", "se go". */
     private val SPLIT_FIRST = setOf("sa", "say", "se")
     private const val NAME = "sago"
@@ -73,6 +73,12 @@ object WakePhrase {
 
     /** True when [text] contains the wake phrase. */
     fun heard(text: String): Boolean = end(text) >= 0
+
+    /**
+     * Nothing but the name, exactly ("Sago."): Parakeet dropped the owner's "Hey" on the phone. Said on
+     * its own after a pause it is an address; inside a sentence it is a mention, so the caller checks the pause.
+     */
+    fun isBareName(text: String): Boolean = words(text).singleOrNull()?.text == NAME
 
     /**
      * The question after a leading "Hey Sago" (and anything said before it); [text] unchanged

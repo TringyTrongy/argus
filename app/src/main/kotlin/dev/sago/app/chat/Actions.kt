@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Carries out a [Command] on the phone and says what happened in a few words. Opening apps needs
@@ -38,7 +39,8 @@ class Actions(
         val reply = when (command) {
             is Command.Open -> open(command, said)
             is Command.SearchIn -> searchIn(command)
-            is Command.Tap -> tap(command.target, said) ?: "I couldn't find ${command.target} on the screen."
+            is Command.Tap -> tap(command.target, said, if (command.play) "Playing" else "Tapped") ?: "I couldn't find ${command.target} on the screen."
+            is Command.Play -> play(command)
             is Command.Type -> type(command)
             is Command.Scroll -> scroll(command.direction)
             is Command.Nav -> nav(command.action)
@@ -71,7 +73,7 @@ class Actions(
     }
 
     /** Taps the element the user named; null if there is none like it. */
-    private suspend fun tap(target: String, said: String): String? {
+    private suspend fun tap(target: String, said: String, done: String = "Tapped"): String? {
         val screen = readScreen() ?: return needControl()
         val element = find(target, said, screen) ?: return null
         // A home-screen widget lists four apps as one tappable thing: tap the one named, where it is.
@@ -79,8 +81,39 @@ class Actions(
             ?.takeIf { p -> dev.sago.app.device.Screen.sideBySide(p.second, element.parts.map { it.second }) }
         leaveScreen(wait = true)
         val ok = ScreenControl.tap(element, at = part?.second)
-        val name = (part?.first ?: element.label.substringBefore(',')).take(SPOKEN_LABEL_CHARS)
-        return if (ok) "Tapped $name." else "I couldn't tap $name."
+        val name = spoken(part?.first ?: element.label)
+        return if (ok) "$done $name." else "I couldn't tap $name."
+    }
+
+    /** Taps what is called [Command.Play.what] on screen, else finds it on YouTube and plays the top video. */
+    private suspend fun play(c: Command.Play): String {
+        if (ScreenControl.on) readScreen()?.let { screen ->
+            (screen.nth(c.what) ?: Match.best(c.what, screen.elements.filter { it.clickable }, threshold = 85) { it.label })?.let { e ->
+                leaveScreen(wait = true)
+                val name = spoken(e.label)
+                return if (ScreenControl.tap(e)) "Playing $name." else "I couldn't tap $name."
+            }
+        }
+        val app = withContext(Dispatchers.IO) { apps.find("YouTube") } ?: return "I couldn't find YouTube on your phone."
+        leaveScreen(wait = false)
+        if (!apps.search(app, c.what)) return "I couldn't search YouTube for ${c.what}."
+        if (!ScreenControl.on) return "Here's ${c.what} on YouTube."
+        // The results take a moment to come in; then the top video is the first big item in the list.
+        val first = withTimeoutOrNull(PLAY_WAIT_MS) {
+            // Results for this search: the query is in the search box. Twice in a row, so a list still
+            // filling in isn't tapped.
+            var seen: String? = null
+            var top: Element? = null
+            while (top == null || top.label != seen) {
+                seen = top?.label
+                delay(POLL_MS)
+                top = readScreen(leave = false)
+                    ?.takeIf { s -> s.pkg == app.component.packageName && s.elements.any { it.label.contains(c.what, ignoreCase = true) } }
+                    ?.nth("first video")
+            }
+            top
+        } ?: return "Here's ${c.what} on YouTube."
+        return if (ScreenControl.tap(first)) "Playing ${c.what} on YouTube." else "Here's ${c.what} on YouTube."
     }
 
     private suspend fun find(target: String, said: String, screen: Screen): Element? {
@@ -98,7 +131,21 @@ class Actions(
     }
 
     private suspend fun type(c: Command.Type): String {
-        val screen = readScreen() ?: return needControl()
+        var screen = readScreen() ?: return needControl()
+        // Nothing to type in yet (YouTube's home has a search button, not a box): open the search first.
+        if (screen.elements.none { it.editable }) {
+            val search = screen.searchField() ?: return "I couldn't find a text box to type in."
+            leaveScreen(wait = true)
+            ScreenControl.tap(search)
+            screen = withTimeoutOrNull(FIELD_WAIT_MS) {
+                var s: Screen? = null
+                while (s == null) {
+                    delay(POLL_MS)
+                    s = readScreen(leave = false)?.takeIf { r -> r.elements.any { it.editable } }
+                }
+                s
+            } ?: return "I opened the search, but couldn't find a text box to type in."
+        }
         val field = c.into?.let { into -> Match.best(into.removePrefix("the "), screen.elements.filter { it.editable }, threshold = 50) { it.label } }
         leaveScreen(wait = true)
         if (!ScreenControl.type(screen, c.text, field, c.submit)) return "I couldn't find a text box to type in."
@@ -138,7 +185,24 @@ class Actions(
         }
     }
 
-    private suspend fun readScreen(): Screen? = withContext(Dispatchers.Default) { ScreenControl.read(context.packageName) }
+    /**
+     * The app on screen. Sago's overlay covers the whole screen, and Android doesn't show screen control
+     * the windows under a full-screen one ("tap the search bar" got "I can't read what's on the screen"
+     * on the phone): so the overlay goes first, when it is up ([leave]).
+     */
+    /** A label as it is said: "Sponsored · 1 of 2 · 0:04" is "Sponsored", not "Sponsored times 1 of 2". */
+    private fun spoken(label: String): String = label.replace(SEPARATORS, ", ").replace(UNSPOKEN, "").replace(Regex(" {2,}"), " ").substringBefore(',').trim().take(SPOKEN_LABEL_CHARS)
+
+    private suspend fun readScreen(leave: Boolean = true): Screen? {
+        val now = withContext(Dispatchers.Default) { ScreenControl.read(context.packageName) }
+        if (now != null || !leave || _leave.subscriptionCount.value == 0) return now
+        leaveScreen(wait = true)
+        repeat(READ_TRIES) {
+            withContext(Dispatchers.Default) { ScreenControl.read(context.packageName) }?.let { return it }
+            delay(POLL_MS)
+        }
+        return null
+    }
 
     /**
      * Screen control is off. Sago can't turn it on (Android leaves that to the user, rightly), so it
@@ -163,6 +227,14 @@ class Actions(
     private companion object {
         const val TAG = "Sago"
         const val LEAVE_MS = 350L
+        const val READ_TRIES = 4
+        const val POLL_MS = 250L
+        /** How long YouTube's search results may take to show before Sago leaves them to the user. */
+        const val PLAY_WAIT_MS = 5000L
+        const val FIELD_WAIT_MS = 2000L
+        val SEPARATORS = Regex("[·•|–—]")
+        /** Emoji and brackets in titles ("1 A.M Study Session 📚 [lofi hip hop]"): the voice reads emoji out by name. */
+        val UNSPOKEN = Regex("""[\p{So}\p{Sk}\x{FE0F}\x{200D}\[\]{}]""")
         const val SPOKEN_LABEL_CHARS = 40
     }
 }

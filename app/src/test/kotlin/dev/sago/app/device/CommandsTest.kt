@@ -39,6 +39,22 @@ class CommandsTest {
         assertEquals(Command.Nav(NavAction.NOTIFICATIONS), Commands.parse("Show my notifications"))
         assertEquals(Command.Nav(NavAction.SCREENSHOT), Commands.parse("Take a screenshot"))
         assertEquals(Command.Nav(NavAction.RECENTS), Commands.parse("show recent apps"))
+        assertEquals(Command.Nav(NavAction.HOME), Commands.parse("Hey Sago, go back to the home screen"))
+        assertEquals(Command.Nav(NavAction.HOME), Commands.parse("Take me home."))
+        assertEquals(Command.Nav(NavAction.HOME), Commands.parse("Go to the home screen"))
+        assertEquals(Command.Nav(NavAction.HOME), Commands.parse("Home screen"))
+        assertEquals(Command.Nav(NavAction.BACK), Commands.parse("Go back to the previous page"))
+        assertEquals(Command.Nav(NavAction.BACK), Commands.parse("Can you go back?"))
+    }
+
+    @Test fun plays() {
+        assertEquals(Command.Tap("the second video", play = true), Commands.parse("Play the second video"))
+        assertEquals(Command.Tap("the first one", play = true), Commands.parse("Hey Sago, play the first one"))
+        assertEquals(Command.SearchIn("Spotify", "Imagine Dragons"), Commands.parse("Play Imagine Dragons on Spotify"))
+        assertEquals(Command.Play("despacito"), Commands.parse("Play despacito"))
+        assertEquals(Command.Play("some lofi music"), Commands.parse("Can you play me some lofi music?"))
+        assertNull(Commands.parse("Play a game with me"))
+        assertNull(Commands.parse("Who will play in the final?"))
     }
 
     @Test fun leavesQuestionsAlone() {
@@ -46,7 +62,7 @@ class CommandsTest {
             "What time does the shop open?", "Is the pharmacy open now?", "Who won the last Formula One race?",
             "Type 2 diabetes symptoms", "What are the types of clouds?", "Start a timer for five minutes",
             "Press release about the new iPhone", "Tell me about the open source movement", "What's on my screen?",
-            "Write a poem about the sea", "How do I go back to sleep?",
+            "Write a poem about the sea", "How do I go back to sleep?", "When should I go home?", "Is it time to go home?",
         )) {
             val c = Commands.parse(q)
             assertTrue("$q -> $c", c == null || (c is Command.Open && !c.strict))

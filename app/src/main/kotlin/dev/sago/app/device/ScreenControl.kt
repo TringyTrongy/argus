@@ -101,7 +101,9 @@ object ScreenControl {
                 AccessibilityWindowInfo.TYPE_SYSTEM -> r.width().toLong() * r.height() > full / 2
                 else -> false
             }
-        }.also { if (it == null) Log.w(TAG, "No app window on screen") }
+        }.also { found ->
+            if (found == null) Log.w(TAG, "No app window on screen: " + service.windows.joinToString { "${it.root?.packageName} type ${it.type} layer ${it.layer}" })
+        }
     }
 
     /**

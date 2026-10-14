@@ -215,7 +215,7 @@ class WakeWord(
                 var finished = false
                 var heard = when {
                     w.hits >= 2 -> true // seen in two partials in a row: stable, don't wait for a pause
-                    ended || full -> { finished = true; WakePhrase.heard(w.finish()) }
+                    ended || full -> { finished = true; w.finish().let { t -> WakePhrase.heard(t) || (ended && WakePhrase.isBareName(t)) } }
                     else -> false
                 }
                 // "Only my voice": someone else's "Hey Sago" (or the TV's) is a near miss.

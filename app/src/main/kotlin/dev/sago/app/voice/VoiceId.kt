@@ -27,7 +27,8 @@ class VoiceId(context: Context, private val speech: SpeechHost, private val sett
     @Volatile private var base = THRESHOLD
 
     init {
-        read()?.let { (p, b) -> print = p; base = b }
+        // A threshold saved by an earlier, stricter version is brought down to today's ceiling.
+        read()?.let { (p, b) -> print = p; base = b.coerceAtMost(THRESHOLD) }
     }
 
     private val _enrolled = MutableStateFlow(print != null)
@@ -46,14 +47,20 @@ class VoiceId(context: Context, private val speech: SpeechHost, private val sett
     }
 
     /** True unless the check is on and [frames] are clearly someone else's voice. [what] is for the log. */
-    fun isOwner(frames: List<FloatArray>, what: String): Boolean {
-        if (!active) return true
+    fun isOwner(frames: List<FloatArray>, what: String): Boolean = check(frames, what) ?: true.also {
+        if (active) Log.i(TAG, "Voice check (%s, %.1f s): too little speech to tell; counted as the owner's".format(what, frames.size * FRAME_S))
+    }
+
+    /**
+     * Whether [frames] are the owner's voice; null when the check is off or there is too little speech
+     * to tell. [easing] lowers the bar, for speech heard over Sago's own voice.
+     */
+    fun check(frames: List<FloatArray>, what: String, easing: Float = 0f): Boolean? {
+        if (!active) return null
         val t0 = System.nanoTime()
         val samples = concat(frames)
-        val sim = similarity(samples) ?: return true.also {
-            Log.i(TAG, "Voice check (%s, %.1f s): too little speech to tell; counted as the owner's".format(what, frames.size * FRAME_S))
-        }
-        val ok = sim >= thresholdFor(samples.size, base)
+        val sim = similarity(samples) ?: return null
+        val ok = sim >= thresholdFor(samples.size, base) - easing
         Log.i(TAG, "Voice check (%s, %.1f s): %.2f, %s (%.0f ms)".format(what, frames.size * FRAME_S, sim, if (ok) "the owner" else "someone else", (System.nanoTime() - t0) / 1e6))
         return ok
     }
@@ -121,19 +128,23 @@ class VoiceId(context: Context, private val speech: SpeechHost, private val sett
         private const val TAG = "Sago"
         private const val FRAME_S = 0.032
         /**
-         * At or above this the voice is the owner's. Measured on the phone (VoiceIdBench, recordings of
-         * five people, voiceprints from five 3.5 s pieces as in training): on 1.5 to 3 s of speech the
-         * owner scored 0.70 or more nine times in ten (lowest 0.42), others 0.47 on average and 0.61
-         * or less nine times in ten (highest 0.78). Set below the middle, since ignoring the owner
-         * costs more than now and then hearing someone else.
+         * At or above this the voice is the owner's. On recordings (VoiceIdBench: five people,
+         * voiceprints from five 3.5 s pieces as in training) the owner scored 0.70 or more nine times
+         * in ten on 1.5 to 3 s of speech, others 0.47 on average. In use it ran lower: the owner's
+         * sentences agreed at 0.78 to 0.89 in training, but their questions scored 0.61 to 0.87, and
+         * 0.48 to 0.52 over Sago's own voice, which 0.58 ignored. Sago's voice itself scored 0.08 to
+         * 0.13. Ignoring the owner costs far more than now and then hearing someone else.
          */
-        const val THRESHOLD = 0.58f
+        const val THRESHOLD = 0.45f
         /**
          * Lower still for an owner whose own sentences scored low against each other (a noisy room, a
-         * quiet voice): their lowest held-out score less this margin, but never under [MIN_THRESHOLD].
+         * quiet voice): their lowest held-out score less this margin (questions score about this much
+         * below the training sentences), but never under [MIN_THRESHOLD].
          */
-        const val OWNER_MARGIN = 0.1f
-        const val MIN_THRESHOLD = 0.42f
+        const val OWNER_MARGIN = 0.3f
+        const val MIN_THRESHOLD = 0.35f
+        /** Speech over Sago's reply carries some of Sago's voice: the owner scored 0.48 to 0.52 there. */
+        const val OVER_SAGO_EASING = 0.05f
         /** Under 1.5 s scores run closer together (owner from 0.48, others up to 0.79 at 1 s): lean further toward the owner. */
         const val SHORT_EASING = 0.06f
         /** WeSpeaker ResNet34's voiceprint size. */

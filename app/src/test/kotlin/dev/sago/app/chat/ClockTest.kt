@@ -28,6 +28,17 @@ class ClockTest {
         assertTrue(Clock.preface("What day is it today?", now)!!.contains("Wednesday, 14 October 2026"))
     }
 
+    @Test fun answersPlainQuestionsItself() {
+        assertEquals("It's 3:59 PM.", Clock.answer("Hey Sago, what's the time?", now))
+        assertEquals("It's 3:59 PM.", Clock.answer("Can you tell me the time please", now))
+        assertEquals("It's 11:29 AM in London.", Clock.answer("What time is it in London?", now))
+        assertEquals("It's Wednesday, 14 October 2026.", Clock.answer("What's the date today?", now))
+        assertEquals("It's Wednesday.", Clock.answer("What day is it?", now))
+        assertNull(Clock.answer("What time is it in Narnia?", now))
+        assertNull(Clock.answer("What day was 5 March 1990?", now))
+        assertNull(Clock.answer("What time does the match start?", now))
+    }
+
     @Test fun leavesOtherQuestionsAlone() {
         assertNull(Clock.preface("What's the weather today?", now))
         assertNull(Clock.preface("How long does rice take to cook?", now))
