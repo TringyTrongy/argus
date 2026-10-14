@@ -90,6 +90,19 @@ class Assistant(
 
     private val debuggable = context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
 
+    /** The latest search's results and when, for "tell me more" a little later. */
+    @Volatile private var lastSearch: Pair<Long, List<dev.sago.app.net.SearchResult>>? = null
+    /** Pages of the latest search already read: "tell me more" goes on to the next one. */
+    private val readUrls = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    /** The first readable page among the top results (videos and social posts skipped), with the result it came from. */
+    private suspend fun readTop(results: List<dev.sago.app.net.SearchResult>): Pair<dev.sago.app.net.SearchResult, dev.sago.app.net.Page>? {
+        for (r in results.filter { it.url != null && it.url !in readUrls && UNREADABLE.none { host -> it.site.endsWith(host) } }.take(2)) {
+            search.read(r.url!!)?.let { readUrls += r.url; return r to it }
+        }
+        return null
+    }
+
     /** The turn in flight. A new turn waits for it, e.g. after a barge-in cancelled it. */
     private var job: Job? = null
 
@@ -148,16 +161,35 @@ class Assistant(
                 // This turn's latest search results, which read_page refers to by number.
                 var results: List<dev.sago.app.net.SearchResult> = emptyList()
                 if (route == Route.FORCE && !search.configured) offline = true
+                // "Tell me more" shortly after a search: read the top page of that search. The model never
+                // called read_page on its own on the phone; snippets always looked enough to it.
+                val wantsDetail = DETAIL.containsMatchIn(question)
+                val earlier = lastSearch?.takeIf { System.currentTimeMillis() - it.first < FOLLOW_UP_MS }?.second
+                if (route != Route.FORCE && earlier != null && FOLLOW_UP.containsMatchIn(question) && question.split(' ').size <= FOLLOW_UP_WORDS) {
+                    filler()
+                    results = earlier
+                    preface = readTop(earlier)?.let { (r, page) ->
+                        searches++
+                        "The page of result [${earlier.indexOf(r) + 1}] (${r.site}: ${page.title}), read just now:\n${page.text}\n\n" +
+                            "Answer from this page in up to five spoken sentences and name the source."
+                    }
+                }
                 if (route == Route.FORCE && search.configured) {
                     filler()
                     preface = when (val o = search.search(FreshnessRouter.query(question), recency, question)) {
                         is SearchService.Outcome.Found -> {
                             searches++
                             results = o.results
+                            lastSearch = System.currentTimeMillis() to o.results
+                            readUrls.clear()
                             if (debuggable) Log.i(TAG, "Search results given: ${SearchService.format(o.results).replace('\n', ' ')}")
+                            // Asked for details: read the top result's page now rather than hope the model asks.
+                            val page = if (wantsDetail) readTop(o.results)?.also { searches++ } else null
                             "Web search results from just now (${o.provider}):\n${SearchService.format(o.results)}\n\n" +
-                                "Answer from these results in at most two spoken sentences and name the source." +
-                                (if (o.results.any { it.url != null }) " If they don't hold the answer, call read_page with the number of the most promising result." else "")
+                                (page?.let { (r, p) -> "The page of result [${o.results.indexOf(r) + 1}] (${p.title}), read just now:\n${p.text}\n\n" }.orEmpty()) +
+                                (if (page != null) "Answer from these in up to five spoken sentences and name the source."
+                                else "Answer from these results in at most two spoken sentences and name the source.") +
+                                (if (page == null && o.results.any { it.url != null }) " If they don't hold the answer, call read_page with the number of the most promising result." else "")
                         }
                         is SearchService.Outcome.Unavailable -> {
                             offline = true
@@ -216,6 +248,8 @@ class Assistant(
                         is SearchService.Outcome.Found -> {
                             searches++
                             results = o.results
+                            lastSearch = System.currentTimeMillis() to o.results
+                            readUrls.clear()
                             mapOf("results" to SearchService.format(o.results), "source" to o.provider)
                         }
                         is SearchService.Outcome.Unavailable -> {
@@ -485,6 +519,19 @@ class Assistant(
         const val RICH_SCREEN_TEXT_CHARS = 300
         /** E4B loads in about 7-14 s on the phone; a question asked meanwhile waits this long at most. */
         const val LOAD_WAIT_MS = 30_000L
+
+        /** Asking for more than a headline: read the top page, not just the snippets. */
+        val DETAIL = Regex("""\b(details?|detailed|in depth|tell me more|more about|more on (that|this|it)|explain|elaborate|summari[sz]e|full story|the article|read (it|that|the page))\b""", RegexOption.IGNORE_CASE)
+        /** A follow-up with no new topic ("tell me more", "explain that"); "explain photosynthesis" is not one. */
+        val FOLLOW_UP = Regex(
+            """^\s*(ok(ay)?,?\s+|so,?\s+|and\s+)?(please\s+)?(tell me more|more details?|give me (more |the )?details|any more details|explain (that|this|it)|elaborate|go on|what else|read (it|that|the article|the page))\b""",
+            RegexOption.IGNORE_CASE,
+        )
+        /** "Tell me more" this soon after a search, and this short, means the same topic. */
+        const val FOLLOW_UP_MS = 10 * 60 * 1000L
+        const val FOLLOW_UP_WORDS = 8
+        /** Pages without readable text: videos and social posts. */
+        val UNREADABLE = listOf("youtube.com", "youtu.be", "instagram.com", "facebook.com", "x.com", "twitter.com", "tiktok.com")
         val gson = com.google.gson.Gson()
 
         /** One argument only: small models pass single-argument calls far more reliably (research §7). */

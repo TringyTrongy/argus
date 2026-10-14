@@ -134,6 +134,36 @@ class AppGraph(context: Context) {
                 IntentFilter("dev.sago.app.LLM_PROBE"),
                 Context.RECEIVER_EXPORTED,
             )
+            // `adb shell am broadcast -a dev.sago.app.ASK --es text "..."`: a question typed from the computer,
+            // answered as a spoken one is (same routing, search and actions), with what the voice would say logged.
+            context.registerReceiver(
+                object : BroadcastReceiver() {
+                    override fun onReceive(c: Context, i: Intent) {
+                        val text = i.getStringExtra("text") ?: return
+                        val t0 = System.nanoTime()
+                        var first: Double? = null
+                        android.util.Log.i("Sago", "Ask: $text")
+                        val chunker = dev.sago.app.voice.SpeechChunker {
+                            if (first == null) first = (System.nanoTime() - t0) / 1e6
+                            android.util.Log.i("Sago", "Ask would say: ${it.text}")
+                        }
+                        assistant.send(
+                            text,
+                            hooks = Assistant.Hooks(
+                                onDelta = chunker::add,
+                                onFiller = { android.util.Log.i("Sago", "Ask would say (filler): $it") },
+                                onComplete = { ok ->
+                                    if (ok) chunker.finish()
+                                    android.util.Log.i("Sago", "Ask done (ok $ok): first speech %s ms, all %.0f ms"
+                                        .format(first?.let { "%.0f".format(it) } ?: "-", (System.nanoTime() - t0) / 1e6))
+                                },
+                            ),
+                        )
+                    }
+                },
+                IntentFilter("dev.sago.app.ASK"),
+                Context.RECEIVER_EXPORTED,
+            )
             // `adb shell am broadcast -a dev.sago.app.READ_PAGE --es url https://...`: what the page reader gets.
             context.registerReceiver(
                 object : BroadcastReceiver() {
