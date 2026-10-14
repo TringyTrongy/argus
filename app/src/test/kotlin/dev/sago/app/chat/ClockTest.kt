@@ -39,6 +39,12 @@ class ClockTest {
         assertNull(Clock.answer("What time does the match start?", now))
     }
 
+    @Test fun saysWhatSagoCanDo() {
+        assertTrue(Capabilities.answer("Hey Sago, what can you do?", screenControl = true)!!.contains("timers"))
+        assertTrue(Capabilities.answer("Help", screenControl = false)!!.contains("screen control"))
+        assertNull(Capabilities.answer("What can you do about a headache?", screenControl = true))
+    }
+
     @Test fun leavesOtherQuestionsAlone() {
         assertNull(Clock.preface("What's the weather today?", now))
         assertNull(Clock.preface("How long does rice take to cook?", now))

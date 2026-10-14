@@ -146,7 +146,7 @@ class Assistant(
                 // Things to do rather than questions ("open YouTube", "tap Subscribe"): no model needed,
                 // except to pick among things on screen, so this comes before waiting for one.
                 val done = command?.let { actions.run(it, text.trim()) }
-                    ?: if (image == null && screen == null) Clock.answer(text) else null
+                    ?: if (image == null && screen == null) Clock.answer(text) ?: Capabilities.answer(text, dev.sago.app.device.ScreenControl.on) else null
                 if (done != null) {
                     store.updateTurn(reply.id) { it.copy(text = done) }
                     hooks?.onDelta?.invoke(done)
