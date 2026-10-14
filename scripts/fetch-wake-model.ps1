@@ -1,11 +1,11 @@
-# Fetches the "Hey Argus" keyword spotter (sherpa-onnx open-vocabulary KWS, English, about 5 MB
-# int8) and writes keywords.txt with "HEY ARGUS" tokenised for its BPE units.
+# Fetches the "Hey Sago" keyword spotter (sherpa-onnx open-vocabulary KWS, English, about 5 MB
+# int8) and writes keywords.txt with "HEY SAGO" tokenised for its BPE units.
 # Output: C:\Users\viswe\Android\models\speech\kws\ (then run .\scripts\push-models.ps1).
 #
 # Needs Python with sentencepiece for the tokenising step:  python -m pip install sentencepiece
 param(
     [string]$ModelsDir = "C:\Users\viswe\Android\models",
-    [string]$Phrase = "HEY ARGUS",
+    [string]$Phrase = "HEY SAGO",
     [double]$Threshold = 0.25
 )
 $ErrorActionPreference = "Stop"

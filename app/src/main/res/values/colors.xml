@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Window and launcher grounds only; the Compose theme owns every other colour. -->
-    <color name="argus_body_light">#E7E4DD</color>
-    <color name="argus_body">#E7E4DD</color>
+    <color name="sago_body_light">#E7E4DD</color>
+    <color name="sago_body">#E7E4DD</color>
 </resources>

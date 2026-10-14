@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "dev.argus.bench"
+    namespace = "dev.sago.bench"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "dev.argus.bench"
+        applicationId = "dev.sago.bench"
         minSdk = 33
         targetSdk = 36
         versionCode = 1

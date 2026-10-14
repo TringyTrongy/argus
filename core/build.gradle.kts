@@ -3,7 +3,7 @@ plugins {
 }
 
 android {
-    namespace = "dev.argus.core"
+    namespace = "dev.sago.core"
     compileSdk = 37
 
     defaultConfig {

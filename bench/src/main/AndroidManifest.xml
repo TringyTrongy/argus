@@ -4,8 +4,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
 
     <application
-        android:label="Argus Bench"
-        android:theme="@style/Theme.Argus"
+        android:label="Sago Bench"
+        android:theme="@style/Theme.Sago"
         android:largeHeap="true">
         <activity
             android:name=".BenchActivity"

@@ -19,7 +19,7 @@ param(
 # terminating error. Native calls are checked through $LASTEXITCODE instead.
 $ErrorActionPreference = "Continue"
 $root = Split-Path -Parent $PSScriptRoot
-$pkg = "dev.argus.bench"
+$pkg = "dev.sago.bench"
 $remote = "/sdcard/Android/data/$pkg/files"
 $suiteArg = ($Suite -join ",")
 
@@ -87,11 +87,11 @@ try {
     $seenPid = $false
     while ((Get-Date) -lt $deadline -and -not $done) {
         Start-Sleep -Seconds 15
-        $lines = & adb logcat -d -s ArgusBench:V AndroidRuntime:E DEBUG:F libc:F
-        $lines | Select-String "ArgusBench" | Select-Object -Last 3 | ForEach-Object { Write-Host $_ }
+        $lines = & adb logcat -d -s SagoBench:V AndroidRuntime:E DEBUG:F libc:F
+        $lines | Select-String "SagoBench" | Select-Object -Last 3 | ForEach-Object { Write-Host $_ }
         $done = $lines | Select-String "DONE (.+\.json)" | Select-Object -Last 1
         if ($done) { break }
-        if ($lines | Select-String "Run failed") { throw "Run failed; see adb logcat -s ArgusBench" }
+        if ($lines | Select-String "Run failed") { throw "Run failed; see adb logcat -s SagoBench" }
         if ($lines | Select-String "FATAL EXCEPTION.*$pkg|Process: $pkg|Fatal signal") { throw "App crashed; see adb logcat -b crash" }
         $procId = (& adb shell "pidof $pkg") -join ""
         if ($procId) { $seenPid = $true }

@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "dev.argus.app"
+    namespace = "dev.sago.app"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "dev.argus.app"
+        applicationId = "dev.sago.app"
         minSdk = 33
         targetSdk = 36
         versionCode = 1

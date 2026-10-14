@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Argus</string>
+    <string name="app_name">Sago</string>
 
     <!-- Service notification -->
     <string name="channel_ready">Model in memory</string>
@@ -29,10 +29,10 @@
 
     <!-- Conversation -->
     <string name="speaker_you">you</string>
-    <string name="speaker_argus">argus</string>
+    <string name="speaker_sago">sago</string>
     <string name="cd_conversations">Conversations</string>
     <string name="cd_more">More options</string>
-    <string name="cd_talk">Talk to Argus</string>
+    <string name="cd_talk">Talk to Sago</string>
     <string name="cd_stop">Stop</string>
     <string name="cd_type">Type instead</string>
     <string name="cd_add_image">Add an image</string>
@@ -41,7 +41,7 @@
     <string name="cd_back">Back</string>
     <string name="cd_voice_field">Voice field: %1$s</string>
     <string name="cd_shared_image">Shared image</string>
-    <string name="hint_ask">Ask Argus</string>
+    <string name="hint_ask">Ask Sago</string>
     <string name="menu_new">New conversation</string>
     <string name="menu_conversations">Conversations</string>
     <string name="menu_settings">Settings</string>
@@ -57,7 +57,7 @@
     </plurals>
     <string name="mark_offline">Couldn’t go online · may be out of date</string>
     <string name="settings_search">Web search</string>
-    <string name="settings_search_sub">Only for facts that change. The lamp lights whenever Argus is online.</string>
+    <string name="settings_search_sub">Only for facts that change. The lamp lights whenever Sago is online.</string>
     <string name="settings_search_exa_sub">Fast; free monthly credit, no card</string>
     <string name="settings_search_brave_sub">Independent index; needs a card</string>
     <string name="settings_search_off_sub">Never go online; answers may be out of date</string>
@@ -70,7 +70,7 @@
     <string name="voice_missing">Voice needs its speech models. Push them with scripts\\push-models.ps1.</string>
     <string name="voice_loading">Voice is still warming up</string>
     <string name="voice_failed">Voice stopped: %1$s</string>
-    <string name="mic_denied">Argus needs the microphone to listen</string>
+    <string name="mic_denied">Sago needs the microphone to listen</string>
     <string name="details_heard">Heard you</string>
     <string name="details_spoken">First word spoken</string>
     <string name="details_after_you">%1$s s after you stopped</string>
@@ -78,14 +78,14 @@
     <!-- Assist overlay (power-button long press) -->
     <string name="overlay_hint">Ask about what’s on your screen</string>
     <string name="overlay_sees_screen">sees your screen</string>
-    <string name="overlay_open_for_mic">Open Argus once to allow the microphone</string>
-    <string name="cd_open_app">Open in Argus</string>
-    <string name="assist_label">Argus</string>
+    <string name="overlay_open_for_mic">Open Sago once to allow the microphone</string>
+    <string name="cd_open_app">Open in Sago</string>
+    <string name="assist_label">Sago</string>
     <string name="settings_assistant">Assistant</string>
-    <string name="settings_assistant_on">Argus is your default assistant</string>
+    <string name="settings_assistant_on">Sago is your default assistant</string>
     <string name="settings_assistant_on_sub">Hold the power button to ask about your screen</string>
-    <string name="settings_assistant_off">Make Argus your default assistant</string>
-    <string name="settings_assistant_off_sub">Opens Android’s default apps; choose Argus as the digital assistant and allow screen text and screenshots</string>
+    <string name="settings_assistant_off">Make Sago your default assistant</string>
+    <string name="settings_assistant_off_sub">Opens Android’s default apps; choose Sago as the digital assistant and allow screen text and screenshots</string>
     <string name="cleared">Conversation cleared</string>
     <string name="deleted">Conversation deleted</string>
     <string name="undo">Undo</string>
@@ -94,11 +94,11 @@
 
     <!-- Empty and model states -->
     <string name="empty_title">Ask anything</string>
-    <string name="empty_body">Argus answers on this phone. It goes online only for things that change, like news, prices and weather, and the lamp shows when it does.</string>
+    <string name="empty_body">Sago answers on this phone. It goes online only for things that change, like news, prices and weather, and the lamp shows when it does.</string>
     <string name="empty_try_1">“What’s a good substitute for buttermilk?”</string>
     <string name="empty_try_2">“Explain this screenshot”</string>
     <string name="empty_try_3">“How long do I boil an egg for a soft yolk?”</string>
-    <string name="missing_title">Argus needs its model</string>
+    <string name="missing_title">Sago needs its model</string>
     <string name="missing_body">Copy a Gemma 4 model file to this folder on the phone, then check again.</string>
     <string name="missing_files">gemma-4-E4B-it.litertlm or gemma-4-E2B-it.litertlm</string>
     <string name="check_again">Check again</string>
@@ -116,24 +116,24 @@
     <string name="details_speed_value">%1$s tokens/s</string>
 
     <!-- First-run setup -->
-    <string name="setup_title">Set up Argus</string>
-    <string name="setup_intro">Everything runs on this phone. Two steps are needed; the rest make Argus hands-free.</string>
+    <string name="setup_title">Set up Sago</string>
+    <string name="setup_intro">Everything runs on this phone. Two steps are needed; the rest make Sago hands-free.</string>
     <string name="setup_optional">optional</string>
     <string name="setup_allow">Allow</string>
     <string name="setup_open">Open</string>
     <string name="setup_download">Download</string>
     <string name="setup_choose_file">Choose file</string>
     <string name="setup_skip">Skip for now</string>
-    <string name="setup_start">Start using Argus</string>
+    <string name="setup_start">Start using Sago</string>
     <string name="setup_mic">Microphone</string>
-    <string name="setup_mic_todo">Argus listens only when you ask, or for its name if you turn that on</string>
-    <string name="setup_mic_done">Allowed. Argus listens only when you ask.</string>
+    <string name="setup_mic_todo">Sago listens only when you ask, or for its name if you turn that on</string>
+    <string name="setup_mic_done">Allowed. Sago listens only when you ask.</string>
     <string name="setup_model">Model</string>
     <string name="setup_model_todo">Copy a Gemma 4 .litertlm file to the phone, or choose it here</string>
     <string name="setup_model_importing">Copying the model…</string>
     <string name="setup_model_done">%1$s is on this phone</string>
     <string name="setup_notifications">Notifications</string>
-    <string name="setup_notifications_detail">Shows that Argus is ready and lets you stop it</string>
+    <string name="setup_notifications_detail">Shows that Sago is ready and lets you stop it</string>
     <string name="setup_speech">Speech</string>
     <string name="setup_speech_done">Speech recognition and voice are on this phone</string>
     <string name="setup_speech_asr">The speech recognizer is missing; download it once</string>
@@ -141,13 +141,13 @@
     <string name="setup_speech_push">Speech models are missing; push them with scripts\\push-models.ps1</string>
     <string name="setup_assistant">Power-button assistant</string>
     <string name="setup_assistant_detail">Hold the power button to ask about your screen</string>
-    <string name="setup_wake">“Hey Argus”</string>
+    <string name="setup_wake">“Hey Sago”</string>
     <string name="setup_wake_detail">Always listening for its name. Uses battery and may wake by mistake a few times a day.</string>
     <string name="setup_wake_missing">Needs the wake-word model on the phone</string>
-    <string name="setup_wake_needs_assistant">Works with the screen off only when Argus is the default assistant</string>
+    <string name="setup_wake_needs_assistant">Works with the screen off only when Sago is the default assistant</string>
     <string name="settings_setup">Setup checklist</string>
     <string name="settings_voice">Voice</string>
-    <string name="settings_voice_sub">Tap a voice to hear it. Argus answers in the one you pick.</string>
+    <string name="settings_voice_sub">Tap a voice to hear it. Sago answers in the one you pick.</string>
     <string name="settings_voice_sampling">Speaking a sample…</string>
     <string name="settings_voice_measured">%1$s · first sound in %2$.1f s</string>
 

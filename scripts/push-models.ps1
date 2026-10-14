@@ -1,4 +1,4 @@
-# Puts every model the Argus app needs on the phone, skipping files that are already there.
+# Puts every model the Sago app needs on the phone, skipping files that are already there.
 #
 #   .\scripts\push-models.ps1               # Gemma 4 E2B + speech models
 #   .\scripts\push-models.ps1 -Model e4b
@@ -13,9 +13,9 @@ param(
 # "Continue", not "Stop": adb writes progress to stderr, which PowerShell 5.1 would turn into a
 # terminating error. Native calls are checked through $LASTEXITCODE instead.
 $ErrorActionPreference = "Continue"
-$pkg = "dev.argus.app"
+$pkg = "dev.sago.app"
 $remote = "/sdcard/Android/data/$pkg/files"
-$bench = "/sdcard/Android/data/dev.argus.bench/files"
+$bench = "/sdcard/Android/data/dev.sago.bench/files"
 
 $devices = (& adb devices) | Select-String "\tdevice$"
 if (-not $devices) { throw "No adb device. Connect the phone with USB debugging enabled." }
@@ -87,4 +87,4 @@ if ($have -ge 2) {
 }
 
 Open-Pushed $remote
-Write-Host "Done. Open Argus; the notification shows when the model is ready."
+Write-Host "Done. Open Sago; the notification shows when the model is ready."

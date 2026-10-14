@@ -16,5 +16,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Argus"
+rootProject.name = "Sago"
 include(":core", ":bench", ":app")

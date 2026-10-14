@@ -9,16 +9,16 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- "Hey Argus" with the screen off turns the screen on to show the overlay. -->
+    <!-- "Hey Sago" with the screen off turns the screen on to show the overlay. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.TURN_SCREEN_ON" />
 
     <application
-        android:name=".ArgusApp"
+        android:name=".SagoApp"
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
-        android:theme="@style/Theme.Argus"
+        android:theme="@style/Theme.Sago"
         android:enableOnBackInvokedCallback="true"
         android:largeHeap="true">
         <activity
@@ -30,7 +30,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Share an image (or text) to Argus from any app. -->
+            <!-- Share an image (or text) to Sago from any app. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -44,7 +44,7 @@
         </activity>
 
         <service
-            android:name=".engine.ArgusService"
+            android:name=".engine.SagoService"
             android:exported="false"
             android:foregroundServiceType="specialUse|microphone">
             <property
@@ -52,9 +52,9 @@
                 android:value="Keeps the on-device language model loaded in memory so the assistant answers without a multi-second reload." />
         </service>
 
-        <!-- Default digital assistant: the power-button long press opens ArgusSession over the current app. -->
+        <!-- Default digital assistant: the power-button long press opens SagoSession over the current app. -->
         <service
-            android:name=".assist.ArgusInteractionService"
+            android:name=".assist.SagoInteractionService"
             android:exported="true"
             android:label="@string/assist_label"
             android:permission="android.permission.BIND_VOICE_INTERACTION">
@@ -66,7 +66,7 @@
             </intent-filter>
         </service>
         <service
-            android:name=".assist.ArgusSessionService"
+            android:name=".assist.SagoSessionService"
             android:exported="true"
             android:permission="android.permission.BIND_VOICE_INTERACTION" />
         <service
@@ -85,7 +85,7 @@
         <!-- Camera captures land here and are shared with the camera app through a content URI. -->
         <provider
             android:name="androidx.core.content.FileProvider"
-            android:authorities="dev.argus.app.files"
+            android:authorities="dev.sago.app.files"
             android:exported="false"
             android:grantUriPermissions="true">
             <meta-data
