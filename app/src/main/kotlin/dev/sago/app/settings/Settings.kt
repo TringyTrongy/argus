@@ -59,6 +59,16 @@ class Settings(context: Context) {
         _wakeWord.value = on
     }
 
+    private val _onlyMyVoice = MutableStateFlow(prefs.getBoolean(KEY_ONLY_MY_VOICE, false))
+    /** Answer only the trained voice: other voices don't wake Sago, join a question or cut in. */
+    val onlyMyVoice: StateFlow<Boolean> = _onlyMyVoice.asStateFlow()
+
+    fun setOnlyMyVoice(on: Boolean) {
+        android.util.Log.i("Sago", "Only my voice: ${if (on) "on" else "off"}")
+        prefs.edit().putBoolean(KEY_ONLY_MY_VOICE, on).apply()
+        _onlyMyVoice.value = on
+    }
+
     private val _voice = MutableStateFlow(prefs.getString(KEY_VOICE, "").orEmpty())
     /** The chosen voice's id (see SpeechHost.VoiceOption); empty means the automatic choice. */
     val voice: StateFlow<String> = _voice.asStateFlow()
@@ -101,5 +111,6 @@ class Settings(context: Context) {
         const val KEY_BRAVE = "brave_key"
         const val KEY_HOME_CITY = "home_city"
         const val KEY_VOICE = "voice"
+        const val KEY_ONLY_MY_VOICE = "only_my_voice"
     }
 }

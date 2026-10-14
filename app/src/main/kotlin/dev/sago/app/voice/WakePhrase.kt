@@ -13,10 +13,11 @@ package dev.sago.app.voice
 object WakePhrase {
     private val GREETINGS = setOf("hey", "hi", "hay", "hei", "ok", "okay", "hello", "hallo", "yo")
     /**
-     * How Moonshine sometimes hears "Hey" ("A. August." for "Hey Argus"). "A saga" and "a sago
-     * pudding" are ordinary English, so these count only first in the transcript and with the exact name.
+     * How Moonshine sometimes hears "Hey" ("A. August." for "Hey Argus"; Parakeet wrote "Here, Sago."
+     * for the owner on the phone). "A saga" and "a sago pudding" are ordinary English, so these count
+     * only first in the transcript and with the exact name.
      */
-    private val WEAK_GREETINGS = setOf("a", "eh", "heh")
+    private val WEAK_GREETINGS = setOf("a", "eh", "heh", "here")
     /** How Moonshine splits the name in two: "say go", "sa go", "se go". */
     private val SPLIT_FIRST = setOf("sa", "say", "se")
     private const val NAME = "sago"

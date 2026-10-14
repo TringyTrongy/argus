@@ -10,7 +10,9 @@ class WakePhraseTest {
     @Test fun hearsTheNameAfterAGreeting() {
         for (t in listOf("Hey Sago.", "hey, sago", "Hi Sago what's up", "Okay Sego.", "A Sago.", "Hey say go", "Hey saga",
             // How Moonshine wrote the owner's first two attempts on the phone.
-            "Isago.", "He's a go.")) {
+            "Isago.", "He's a go.",
+            // How Parakeet wrote the owner's "Hey Sago" once on the phone.
+            "Here, Sago.")) {
             assertTrue(t, WakePhrase.heard(t))
         }
     }

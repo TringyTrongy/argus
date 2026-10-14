@@ -68,6 +68,9 @@ class SpeechHost(private val context: Context, private val settings: Settings, p
      * waits for it); until then, and without its files, Moonshine's text is final.
      */
     @Volatile private var parakeet: ParakeetAsr? = null
+    /** Voiceprints (CAM++), once loaded; null without the model. */
+    @Volatile var speaker: dev.sago.core.speech.SpeakerId? = null
+        private set
     private val parakeetDir get() = File(dir, PARAKEET)
     /** The voice's output sample rate, learned from its first synthesis. */
     @Volatile var ttsRate = 24000
@@ -147,6 +150,12 @@ class SpeechHost(private val context: Context, private val settings: Settings, p
                     runCatching { p.load() }
                         .onSuccess { s -> parakeet = p; Log.i(TAG, "Parakeet loaded in %.1f s".format(s)) }
                         .onFailure { Log.e(TAG, "Parakeet failed to load; Moonshine's transcripts stay final", it); p.close() }
+                }
+                // Voiceprints for "only my voice": optional, loaded last.
+                dev.sago.core.speech.SpeakerId(java.io.File(dir, SPEAKER_MODEL)).takeIf { it.isPresent() }?.let { s ->
+                    runCatching { s.load() }
+                        .onSuccess { t -> speaker = s; Log.i(TAG, "Speaker model loaded in %.2f s".format(t)) }
+                        .onFailure { Log.e(TAG, "Speaker model failed to load", it); s.close() }
                 }
             } catch (t: Throwable) {
                 Log.e(TAG, "Speech models failed to load", t)
@@ -345,6 +354,7 @@ class SpeechHost(private val context: Context, private val settings: Settings, p
         private const val RETIRE_MS = 120_000L
         const val WAKE_NAME = "Sago"
         const val PARAKEET = "parakeet-unified-en-0.6b-int8"
+        const val SPEAKER_MODEL = "speaker/wespeaker_en_voxceleb_resnet34_LM.onnx"
         const val PARAKEET_STREAMING = "parakeet-unified-en-0.6b-int8-streaming-1120ms"
         private const val PARAKEET_THREADS = 4
         private const val ASR_UPDATE_S = 0.25

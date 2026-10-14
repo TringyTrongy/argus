@@ -58,6 +58,7 @@ class WakeWord(
     private val speech: SpeechHost,
     private val voice: VoiceLoop,
     private val power: PowerPolicy,
+    private val voiceId: VoiceId,
     private val scope: CoroutineScope,
     /** Takes the wake; returns false when no voice turn could start (the mic is then closed here). */
     private val onWake: (WakeHandoff) -> Boolean,
@@ -87,10 +88,18 @@ class WakeWord(
         apply()
     }
 
+    @Volatile private var held = false
+
+    /** Keeps the mic free while something else records (voice training), then listens again. */
+    fun hold(on: Boolean) {
+        held = on
+        apply()
+    }
+
     @Synchronized
     private fun apply() {
         val s = speech.state.value
-        val want = enabled && voice.state.value == VoiceState.IDLE && power.state.value.wakeWordAllowed
+        val want = enabled && !held && voice.state.value == VoiceState.IDLE && power.state.value.wakeWordAllowed
         when {
             !enabled -> { stop(); _state.value = WakeState.OFF }
             s is SpeechState.Missing || s is SpeechState.Failed -> { stop(); _state.value = WakeState.MISSING_MODEL }
@@ -121,6 +130,8 @@ class WakeWord(
     /** One stretch of speech being transcribed: live by Moonshine, or by Parakeet when it ends. */
     private inner class Window(seed: Collection<FloatArray>, val live: Boolean) {
         val audio = ArrayList<FloatArray>(seed)
+        /** The window's speech frames alone, for checking whose voice it is. */
+        val spoken = ArrayList<FloatArray>()
         @Volatile var text = ""
         /** Partial transcripts in a row that contained the phrase. */
         @Volatile var hits = 0
@@ -144,6 +155,7 @@ class WakeWord(
         fun add(frame: FloatArray, talking: Boolean, db: Double) {
             audio.add(frame)
             if (talking) {
+                spoken.add(frame)
                 speechDb.addLast(db)
                 if (speechDb.size > LEVEL_FRAMES) speechDb.removeFirst()
             }
@@ -201,10 +213,21 @@ class WakeWord(
                 val ended = silentMs >= END_SILENCE_MS
                 val full = w.ms >= WINDOW_MS
                 var finished = false
-                val heard = when {
+                var heard = when {
                     w.hits >= 2 -> true // seen in two partials in a row: stable, don't wait for a pause
                     ended || full -> { finished = true; WakePhrase.heard(w.finish()) }
                     else -> false
+                }
+                // "Only my voice": someone else's "Hey Sago" (or the TV's) is a near miss.
+                if (heard && !voiceId.isOwner(w.spoken.takeLast(OWNER_FRAMES), "wake")) {
+                    Log.i(TAG, "Wake: \"%s\" in someone else's voice; ignored".format(w.text))
+                    heard = false
+                    if (!finished && !ended && !full) {
+                        // Mid-sentence: drop this window; their talk goes on in a fresh one.
+                        w.stream?.close()
+                        window = null
+                        continue
+                    }
                 }
                 if (!heard && !ended && !full) continue
                 window = null
@@ -288,6 +311,8 @@ class WakeWord(
         const val WINDOW_MS = 3000
         const val OVERLAP_FRAMES = 31 // about a second
         const val LEVEL_FRAMES = 32 // about a second
+        /** The last two seconds or so of speech: the phrase, not whoever spoke before it. */
+        const val OWNER_FRAMES = 62
         const val RETRY_MS = 5_000L
         const val REPORT_NS = 10 * 60 * 1_000_000_000L
     }

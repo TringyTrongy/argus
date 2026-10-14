@@ -44,6 +44,8 @@ class VoiceLoop(
     private val speech: SpeechHost,
     private val engine: EngineHost,
     private val assistant: Assistant,
+    /** "Only my voice": whose speech counts. */
+    private val voiceId: VoiceId,
 ) {
     private val _state = MutableStateFlow(VoiceState.IDLE)
     val state: StateFlow<VoiceState> = _state.asStateFlow()
@@ -98,6 +100,9 @@ class VoiceLoop(
     @Volatile private var nearDb = Double.NaN
     /** This utterance's audio so far, and the previous one's, for when the user turns out not to be done. */
     private val utterance = ArrayList<FloatArray>()
+    /** Per frame of [utterance]: the VAD heard speech (true where unknown, e.g. the wake word's audio). */
+    private val utteranceSpeech = ArrayList<Boolean>()
+    private var lastSpeech = BooleanArray(0)
     private var lastUtterance: List<FloatArray> = emptyList()
     private var speechDbSum = 0.0
     private var speechFrames = 0
@@ -164,6 +169,8 @@ class VoiceLoop(
     private fun start(quiet: Boolean, near: Double = userDb, handoff: WakeHandoff? = null): Boolean {
         if (!ready || sessionOpen) return false
         this.quiet = quiet
+        othersHeard = 0
+        bargeCheck = null
         fromWake = handoff != null
         nearDb = near
         sessionOpen = true
@@ -199,6 +206,7 @@ class VoiceLoop(
                     // The speaker had paused: the wake word's transcript is the whole utterance.
                     beginListening(preRoll = emptyList(), wake = true)
                     utterance.addAll(handoff.audio)
+                    repeat(handoff.audio.size) { utteranceSpeech.add(true) }
                     finishUtterance(given = handoff.text, endNs = handoff.speechEndNs, givenFinal = handoff.final)
                 }
                 // Mid-sentence: carry on the open transcript; after Parakeet, keep the audio for the final
@@ -248,7 +256,7 @@ class VoiceLoop(
                 if (preRoll.size > PRE_ROLL_FRAMES) preRoll.removeFirst()
                 when (_state.value) {
                     VoiceState.LISTENING -> listen(frame, p, db)
-                    VoiceState.THINKING, VoiceState.SPEAKING -> watchForBargeIn(p, db)
+                    VoiceState.THINKING, VoiceState.SPEAKING -> watchForBargeIn(frame, p, db)
                     VoiceState.IDLE -> Unit
                 }
             }
@@ -277,6 +285,8 @@ class VoiceLoop(
         stream = adopted?.also { it.onText = onText } ?: speech.asr.Stream(onText).also { s -> if (push) preRoll.forEach { s.push(it) } }
         utterance.clear()
         utterance.addAll(preRoll)
+        utteranceSpeech.clear()
+        repeat(preRoll.size) { utteranceSpeech.add(true) }
         listenStartNs = System.nanoTime()
         heardSpeech = preRoll.isNotEmpty()
         speechRun = 0
@@ -290,7 +300,10 @@ class VoiceLoop(
 
     private fun listen(frame: FloatArray, p: Float, db: Double) {
         stream?.push(frame)
-        if (utterance.size < MAX_UTTERANCE_FRAMES) utterance.add(frame)
+        if (utterance.size < MAX_UTTERANCE_FRAMES) {
+            utterance.add(frame)
+            utteranceSpeech.add(p > 0.5f)
+        }
         if (p > 0.5f && (nearDb.isNaN() || db > nearDb - LISTEN_MARGIN_DB)) {
             speechDbSum += db
             speechFrames++
@@ -332,6 +345,7 @@ class VoiceLoop(
     /** Ends the utterance with its transcript ([given] when the wake word already finished it) and answers. */
     private fun finishUtterance(given: String? = null, endNs: Long? = null, givenFinal: Boolean = false) {
         lastUtterance = utterance.toList()
+        lastSpeech = utteranceSpeech.toBooleanArray()
         synchronized(recent) {
             recent.addLast(lastUtterance)
             while (recent.size > RECENT_UTTERANCES) recent.removeFirst()
@@ -352,8 +366,27 @@ class VoiceLoop(
             beginListening(preRoll = emptyList())
             return
         }
+        // "Only my voice": someone else's talk is cut out of the question, or the whole utterance
+        // ignored when none of it is the owner's.
+        val owners = voiceId.ownersPart(lastUtterance, lastSpeech)
+        if (owners != null && owners.isEmpty()) {
+            if (++othersHeard >= MAX_OTHERS) {
+                Log.i(TAG, "Heard \"$moonshine\" in someone else's voice; ending the turn")
+                endSession()
+                return
+            }
+            Log.i(TAG, "Heard \"$moonshine\" in someone else's voice; still listening")
+            beginListening(preRoll = emptyList())
+            return
+        }
         // The words themselves come from Parakeet when it is loaded: far fewer mistakes on the phone.
-        val heardText = WakePhrase.tidy((if (givenFinal) null else speech.finalTranscript(lastUtterance, moonshine)) ?: moonshine)
+        val heardText = WakePhrase.tidy(
+            when {
+                owners != null -> speech.finalTranscript(owners, moonshine).also { Log.i(TAG, "Kept the owner's part: \"$it\"") } ?: moonshine
+                givenFinal -> moonshine
+                else -> speech.finalTranscript(lastUtterance, moonshine) ?: moonshine
+            },
+        )
         heardMs = (System.nanoTime() - speechEndNs) / 1e6
         if (heardText.isBlank()) {
             _events.tryEmit(VoiceEvent.NotHeard)
@@ -424,8 +457,31 @@ class VoiceLoop(
         )
     }
 
+    /** "Only my voice": a barge-in being checked, with its audio so far (voice thread). */
+    private var bargeCheck: ArrayList<FloatArray>? = null
+    /** After someone else talked over Sago: no barge-in checks until then, so their talk isn't checked every 200 ms. */
+    private var bargeQuietUntilNs = 0L
+    /** Utterances this session that were someone else's; after a few the session ends (a TV, a conversation nearby). */
+    private var othersHeard = 0
+
     /** While Sago thinks or talks: a voice well above the echo floor, sustained, means the user cut in. */
-    private fun watchForBargeIn(p: Float, db: Double) {
+    private fun watchForBargeIn(frame: FloatArray, p: Float, db: Double) {
+        bargeCheck?.let { audio ->
+            // Whose voice is it? Collect a second of it, then decide; Sago keeps talking meanwhile.
+            if (p > 0.5f) { audio.add(frame); bargeMiss = 0 } else if (p < 0.35f) bargeMiss++
+            if (audio.size >= BARGE_CHECK_FRAMES || bargeMiss > BARGE_CHECK_MISS) {
+                bargeCheck = null
+                bargeRun = 0
+                bargeMiss = 0
+                if (voiceId.isOwner(audio, "barge-in")) bargeIn()
+                else {
+                    Log.i(TAG, "Talk over Sago in someone else's voice; carrying on")
+                    bargeQuietUntilNs = System.nanoTime() + BARGE_COOLDOWN_MS * 1_000_000
+                }
+            }
+            return
+        }
+        if (System.nanoTime() < bargeQuietUntilNs) return
         if (p < 0.2f) floorDb = floorDb * 0.95 + db * 0.05
         val sinceSpeakMs = if (speakStartNs == 0L) Long.MAX_VALUE else (System.nanoTime() - speakStartNs) / 1_000_000
         val echoGate = floorDb + if (_state.value == VoiceState.SPEAKING && sinceSpeakMs < 500) 30 else 14
@@ -439,7 +495,12 @@ class VoiceLoop(
         }
         if (bargeRun * FRAME_MS >= BARGE_IN_MS) {
             Log.i(TAG, "Barge-in at %.0f dBFS (echo floor %.0f, speaker %.0f)".format(db, floorDb, nearDb))
-            bargeIn()
+            if (voiceId.active) {
+                bargeCheck = ArrayList(preRoll.toList().takeLast(bargeRun + 2))
+                bargeMiss = 0
+            } else {
+                bargeIn()
+            }
         }
     }
 
@@ -490,6 +551,13 @@ class VoiceLoop(
         const val FRAME_MS = 32
         const val PRE_ROLL_FRAMES = 16 // about half a second
         const val BARGE_IN_MS = 200
+        /** "Only my voice": speech frames (about a second) heard before a barge-in is judged. */
+        const val BARGE_CHECK_FRAMES = 31
+        /** Quiet frames that end a barge-in being checked early. */
+        const val BARGE_CHECK_MISS = 12
+        const val BARGE_COOLDOWN_MS = 1500L
+        /** Someone else's utterances in one session before Sago stops listening. */
+        const val MAX_OTHERS = 2
         const val TAP_GRACE_MS = 1500L
         /** Speaking again this soon after a pause continues the question, even over the start of an answer. */
         const val CONTINUE_MS = 2000L

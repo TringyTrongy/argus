@@ -90,5 +90,10 @@ foreach ($p in @("parakeet-unified-en-0.6b-int8")) {
     }
 }
 
+# Speaker recognition for "only my voice" (.\scripts\fetch-speaker-model.ps1 gets it).
+$speaker = "$speech\speaker\wespeaker_en_voxceleb_resnet34_LM.onnx"
+if (Test-Path $speaker) { Push-IfMissing $speaker "$remote/speech/speaker/wespeaker_en_voxceleb_resnet34_LM.onnx" }
+else { Write-Host "skip speaker model (run .\scripts\fetch-speaker-model.ps1 first)" }
+
 Open-Pushed $remote
 Write-Host "Done. Open Sago; the notification shows when the model is ready."

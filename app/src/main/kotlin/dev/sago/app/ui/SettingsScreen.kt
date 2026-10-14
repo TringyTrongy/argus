@@ -52,13 +52,14 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.sago.app.R
+import dev.sago.app.graph
 import dev.sago.app.settings.HistoryMode
 import dev.sago.app.settings.ModelChoice
 import dev.sago.app.settings.SearchProvider
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(vm: ConversationViewModel, onBack: () -> Unit, onSetup: () -> Unit) {
+fun SettingsScreen(vm: ConversationViewModel, onBack: () -> Unit, onSetup: () -> Unit, onVoice: () -> Unit) {
     val ui by vm.state.collectAsStateWithLifecycle()
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
@@ -122,6 +123,30 @@ fun SettingsScreen(vm: ConversationViewModel, onBack: () -> Unit, onSetup: () ->
                     }
                     Spacer(Modifier.width(16.dp))
                     Switch(checked = wakeOn, onCheckedChange = null, enabled = mic)
+                }
+                val trained by context.graph.voiceId.enrolled.collectAsStateWithLifecycle()
+                val onlyMine by context.graph.settings.onlyMyVoice.collectAsStateWithLifecycle()
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 64.dp)
+                        .clickable(onClick = onVoice)
+                        .padding(horizontal = 24.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column {
+                        Text(stringResource(R.string.settings_voice_id), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+                        Text(
+                            stringResource(
+                                when {
+                                    trained && onlyMine -> R.string.settings_voice_id_on
+                                    trained -> R.string.settings_voice_id_trained
+                                    else -> R.string.settings_voice_id_off
+                                },
+                            ),
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 // Android leaves accessibility services to the user: this opens the page to turn it on or off.
                 val control by dev.sago.app.device.SagoAccessibilityService.connected.collectAsStateWithLifecycle()

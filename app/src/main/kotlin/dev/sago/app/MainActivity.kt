@@ -20,6 +20,7 @@ import dev.sago.app.ui.ConversationScreen
 import dev.sago.app.ui.ConversationViewModel
 import dev.sago.app.ui.SettingsScreen
 import dev.sago.app.ui.SetupScreen
+import dev.sago.app.ui.VoiceTrainingScreen
 import dev.sago.app.ui.SharedInput
 import dev.sago.app.ui.theme.SagoTheme
 
@@ -41,15 +42,19 @@ class MainActivity : ComponentActivity() {
         setContent {
             SagoTheme {
                 var settings by rememberSaveable { mutableStateOf(false) }
+                var voice by rememberSaveable { mutableStateOf(false) }
                 var setup by rememberSaveable { mutableStateOf(!vm.setupDone) }
                 if (setup) {
                     SetupScreen(vm, onDone = {
                         vm.finishSetup()
                         setup = false
                     })
+                } else if (settings && voice) {
+                    BackHandler { voice = false }
+                    VoiceTrainingScreen(onBack = { voice = false })
                 } else if (settings) {
                     BackHandler { settings = false }
-                    SettingsScreen(vm, onBack = { settings = false }, onSetup = { setup = true })
+                    SettingsScreen(vm, onBack = { settings = false }, onSetup = { setup = true }, onVoice = { voice = true })
                 } else {
                     ConversationScreen(
                         vm = vm,

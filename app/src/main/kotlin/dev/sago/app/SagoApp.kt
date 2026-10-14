@@ -57,9 +57,10 @@ class AppGraph(context: Context) {
     val search = SearchService(context, settings, network)
     val assistant = Assistant(context, engine, store, search, scope)
     val speech = SpeechHost(context, settings, scope)
-    val voice = VoiceLoop(context, speech, engine, assistant)
+    val voiceId = dev.sago.app.voice.VoiceId(context, speech, settings)
+    val voice = VoiceLoop(context, speech, engine, assistant, voiceId)
     val power = PowerPolicy(context)
-    val wake = WakeWord(context, speech, voice, power, scope) { handoff ->
+    val wake = WakeWord(context, speech, voice, power, voiceId, scope) { handoff ->
         if (!voice.ready) return@WakeWord false
         Earcon.wake(context)
         if (!voice.startFromWake(handoff)) return@WakeWord false
@@ -77,6 +78,8 @@ class AppGraph(context: Context) {
         )
         true
     }
+
+    val training = dev.sago.app.voice.VoiceTraining(speech, wake, voiceId, scope)
 
     init {
         // Heat: E2B while the phone is warm, nothing at all when it is critically hot; back up as it cools.
@@ -194,6 +197,40 @@ class AppGraph(context: Context) {
                     }
                 },
                 IntentFilter("dev.sago.app.PICK"),
+                Context.RECEIVER_EXPORTED,
+            )
+            // `adb shell am broadcast -a dev.sago.app.VOICE_ID_BENCH`: voiceprint separation on the phone's TTS voices.
+            context.registerReceiver(
+                object : BroadcastReceiver() {
+                    override fun onReceive(c: Context, i: Intent) {
+                        val s = speech.speaker ?: return android.util.Log.w("Sago", "Voice ID bench: no speaker model").let { }
+                        val files = File(context.getExternalFilesDir(null), "voiceid-bench")
+                        scope.launch(Dispatchers.IO) {
+                            when {
+                                i.getStringExtra("mode") == "mixed" -> dev.sago.app.voice.VoiceIdBench.runMixed(files, speech)
+                                files.isDirectory -> dev.sago.app.voice.VoiceIdBench.runFiles(files, s)
+                                else -> dev.sago.app.voice.VoiceIdBench.run(context, s)
+                            }
+                        }
+                    }
+                },
+                IntentFilter("dev.sago.app.VOICE_ID_BENCH"),
+                Context.RECEIVER_EXPORTED,
+            )
+            // `adb shell am broadcast -a dev.sago.app.VOICE_ID_ENROLL --es file bria.wav`: trains "only my voice" on a
+            // recording in files/voiceid-bench (five 3.5 s pieces), to check the screens; "Forget my voice" undoes it.
+            context.registerReceiver(
+                object : BroadcastReceiver() {
+                    override fun onReceive(c: Context, i: Intent) {
+                        val f = File(File(context.getExternalFilesDir(null), "voiceid-bench"), i.getStringExtra("file") ?: return)
+                        scope.launch(Dispatchers.IO) {
+                            val s = dev.sago.core.audio.Wav.read(f).resampled(16000).samples
+                            voiceId.enroll((0 until 5).map { k -> s.copyOfRange(k * 56000, (k + 1) * 56000) })
+                            training.open()
+                        }
+                    }
+                },
+                IntentFilter("dev.sago.app.VOICE_ID_ENROLL"),
                 Context.RECEIVER_EXPORTED,
             )
             // `adb shell am broadcast -a dev.sago.app.READ_PAGE --es url https://...`: what the page reader gets.
