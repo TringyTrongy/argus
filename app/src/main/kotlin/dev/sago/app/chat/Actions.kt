@@ -9,8 +9,11 @@ import dev.sago.app.device.Direction
 import dev.sago.app.device.Element
 import dev.sago.app.device.Match
 import dev.sago.app.device.NavAction
+import dev.sago.app.device.Phone
+import dev.sago.app.device.Radio
 import dev.sago.app.device.Screen
 import dev.sago.app.device.ScreenControl
+import dev.sago.app.device.Spoken
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -29,6 +32,7 @@ class Actions(
     /** Asks the model which numbered element of [outline] the user meant by [said]; null if none. */
     private val pick: suspend (said: String, outline: String) -> Int?,
 ) {
+    private val phone = Phone(context)
     private val _leave = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     /** Sago is about to act on the screen: the overlay gets out of the way so the user sees it happen. */
     val leave: SharedFlow<Unit> = _leave.asSharedFlow()
@@ -41,11 +45,28 @@ class Actions(
             is Command.SearchIn -> searchIn(command)
             is Command.Tap -> tap(command.target, said, if (command.play) "Playing" else "Tapped") ?: "I couldn't find ${command.target} on the screen."
             is Command.Play -> play(command)
+            is Command.Timer -> if (phone.timer(command.seconds)) "Timer set for ${Spoken.say(command.seconds)}." else "I couldn't set a timer: no clock app took it."
+            is Command.Alarm -> {
+                val at = Spoken.resolve(command.time, java.time.LocalTime.now(), command.morning)
+                val said = java.time.format.DateTimeFormatter.ofPattern("h:mm a", java.util.Locale.US).format(at)
+                if (phone.alarm(at)) "Alarm set for $said." else "I couldn't set an alarm: no clock app took it."
+            }
+            is Command.Torch -> if (phone.torch(command.on)) "Flashlight ${if (command.on) "on" else "off"}." else "I couldn't reach the flashlight."
+            is Command.Volume -> phone.volume(command.up, command.percent).let { pct ->
+                when (command.up) {
+                    true -> "Volume up, now $pct%."
+                    false -> "Volume down, now $pct%."
+                    null -> "Volume set to $pct%."
+                }
+            }
+            is Command.Toggle -> toggle(command)
+            Command.Battery -> phone.battery()
             is Command.Type -> type(command)
             is Command.Scroll -> scroll(command.direction)
             is Command.Nav -> nav(command.action)
         }
-        Log.i(TAG, "Action $command: ${reply ?: "not one; the model answers"} (%.0f ms)".format((System.nanoTime() - t0) / 1e6))
+        // Not through format(): "at 64%" in a reply is not a format specifier.
+        Log.i(TAG, "Action $command: ${reply ?: "not one; the model answers"} (${(System.nanoTime() - t0) / 1_000_000} ms)")
         return reply
     }
 
@@ -114,6 +135,40 @@ class Actions(
             top
         } ?: return "Here's ${c.what} on YouTube."
         return if (ScreenControl.tap(first)) "Playing ${c.what} on YouTube." else "Here's ${c.what} on YouTube."
+    }
+
+    /**
+     * Wi-Fi, Bluetooth, airplane mode: no app may switch them itself, so Sago opens their page and,
+     * with screen control, flips the switch there and comes back.
+     */
+    private suspend fun toggle(c: Command.Toggle): String {
+        val name = c.radio.spoken
+        val state = if (c.on) "on" else "off"
+        val page = when (c.radio) {
+            Radio.WIFI -> android.provider.Settings.Panel.ACTION_WIFI
+            Radio.BLUETOOTH -> android.provider.Settings.ACTION_BLUETOOTH_SETTINGS
+            Radio.AIRPLANE -> android.provider.Settings.ACTION_AIRPLANE_MODE_SETTINGS
+        }
+        leaveScreen(wait = false)
+        if (!apps.openSettings(page)) return "I couldn't open the $name settings."
+        if (!ScreenControl.on) return "Here are the $name settings: turn the switch $state there."
+        // The page's own switch: the one named for it, else the first.
+        val switch = withTimeoutOrNull(FIELD_WAIT_MS * 2) {
+            var found: Element? = null
+            while (found == null) {
+                delay(POLL_MS)
+                val s = readScreen(leave = false) ?: continue
+                val switches = s.elements.filter { it.node.checkable }
+                found = Match.best(name, switches, threshold = 60) { it.label } ?: switches.firstOrNull()
+            }
+            found
+        } ?: return "Here are the $name settings; I couldn't find the switch, so turn it $state there."
+        val already = switch.node.checked == c.on
+        if (!already && !ScreenControl.tap(switch)) return "Here are the $name settings; I couldn't flip the switch."
+        // Back to where the user was, once the switch has had a moment to move.
+        delay(LEAVE_MS)
+        ScreenControl.nav(NavAction.BACK)
+        return if (already) "$name is already $state." else "${name.replaceFirstChar(Char::uppercase)} is $state."
     }
 
     private suspend fun find(target: String, said: String, screen: Screen): Element? {

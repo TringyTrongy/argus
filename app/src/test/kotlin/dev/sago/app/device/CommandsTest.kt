@@ -60,14 +60,35 @@ class CommandsTest {
     @Test fun leavesQuestionsAlone() {
         for (q in listOf(
             "What time does the shop open?", "Is the pharmacy open now?", "Who won the last Formula One race?",
-            "Type 2 diabetes symptoms", "What are the types of clouds?", "Start a timer for five minutes",
+            "Type 2 diabetes symptoms", "What are the types of clouds?", "Start a new chapter",
             "Press release about the new iPhone", "Tell me about the open source movement", "What's on my screen?",
             "Write a poem about the sea", "How do I go back to sleep?", "When should I go home?", "Is it time to go home?",
         )) {
             val c = Commands.parse(q)
             assertTrue("$q -> $c", c == null || (c is Command.Open && !c.strict))
         }
-        assertNull(Commands.parse("Start a timer for five minutes"))
+        assertNull(Commands.parse("Start a new chapter"))
+        assertNull(Commands.parse("What's the battery life of the iPhone 15?"))
+        assertNull(Commands.parse("How do I turn on Bluetooth on my laptop?"))
+    }
+
+    @Test fun controlsThePhone() {
+        assertEquals(Command.Timer(300), Commands.parse("Set a timer for 5 minutes."))
+        assertEquals(Command.Timer(300), Commands.parse("Hey Sago, start a five minute timer"))
+        assertEquals(Command.Timer(5400), Commands.parse("timer for 1 hour and 30 minutes"))
+        assertEquals(Command.Alarm(Spoken.Time(6, 30, false), morning = false), Commands.parse("Set an alarm for 6:30 a.m."))
+        assertEquals(Command.Alarm(Spoken.Time(7, 0, null), morning = true), Commands.parse("Wake me up at 7"))
+        assertEquals(Command.Alarm(Spoken.Time(7, 0, false), morning = true), Commands.parse("Set an alarm for 7 tomorrow morning"))
+        assertEquals(Command.Torch(true), Commands.parse("Turn on the flashlight"))
+        assertEquals(Command.Torch(false), Commands.parse("turn the torch off please"))
+        assertEquals(Command.Volume(up = true), Commands.parse("Turn up the volume"))
+        assertEquals(Command.Volume(up = false), Commands.parse("Volume down."))
+        assertEquals(Command.Volume(percent = 50), Commands.parse("Set the volume to 50%"))
+        assertEquals(Command.Toggle(Radio.BLUETOOTH, true), Commands.parse("Turn on Bluetooth"))
+        assertEquals(Command.Toggle(Radio.WIFI, false), Commands.parse("Switch wifi off"))
+        assertEquals(Command.Toggle(Radio.AIRPLANE, true), Commands.parse("Enable airplane mode"))
+        assertEquals(Command.Battery, Commands.parse("How much battery do I have?"))
+        assertEquals(Command.Battery, Commands.parse("What's my battery level?"))
     }
 
     @Test fun knowsQuestionsAboutTheScreen() {

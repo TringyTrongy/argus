@@ -16,7 +16,19 @@ sealed interface Command {
     data class Type(val text: String, val into: String?, val submit: Boolean) : Command
     data class Scroll(val direction: Direction) : Command
     data class Nav(val action: NavAction) : Command
+    /** "Set a timer for 5 minutes". */
+    data class Timer(val seconds: Int) : Command
+    /** "Set an alarm for 6:30", "wake me up at 7": [morning] when it can only mean the morning. */
+    data class Alarm(val time: Spoken.Time, val morning: Boolean) : Command
+    data class Torch(val on: Boolean) : Command
+    /** A step [up] or down, or a [percent] of the full volume. */
+    data class Volume(val up: Boolean? = null, val percent: Int? = null) : Command
+    /** "Turn on Bluetooth": Android lets no app switch these itself, so Sago flips the switch on their settings page. */
+    data class Toggle(val radio: Radio, val on: Boolean) : Command
+    data object Battery : Command
 }
+
+enum class Radio(val spoken: String) { WIFI("Wi-Fi"), BLUETOOTH("Bluetooth"), AIRPLANE("airplane mode") }
 
 enum class Direction { UP, DOWN, LEFT, RIGHT }
 
@@ -55,6 +67,66 @@ object Commands {
     private val NOT_PLAY = Regex("""^(a game|games|a quiz|trivia|with|along|around|20 questions|twenty questions|rock|dumb|hard to get)\b""", I)
     private val OPEN = Regex("""^(open|launch|start|run|load|fire up|bring up|switch to|go to)( up)? (the )?(.+?)( app| application)?$""", I)
 
+    private const val SET = """(?:set|start|put|create|make|run|add)(?: me| up)?"""
+    private val TIMER = listOf(
+        Regex("""^$SET (?:a |an )?(?:timer|countdown)(?: for| of)? (.+)$""", I),
+        Regex("""^$SET (?:a |an )?(.+?) (?:timer|countdown)$""", I),
+        Regex("""^(?:timer|countdown) (?:for )?(.+)$""", I),
+    )
+    private val ALARM = listOf(
+        Regex("""^(?:$SET (?:an? )?)?alarm (?:for|at) (.+)$""", I),
+        Regex("""^$SET (?:an? )?(.+?) alarm$""", I),
+    )
+    private val WAKE_ME = Regex("""^wake me(?: up)? (?:at|by|around) (.+)$""", I)
+    private const val TORCH_WORDS = """(?:the |my )?(?:flash ?light|torch|flash)"""
+    private val TORCH = listOf(
+        Regex("""^(?:turn|switch|put|flip) (on|off) $TORCH_WORDS$""", I) to 1,
+        Regex("""^(?:turn|switch|put|flip) $TORCH_WORDS (on|off)$""", I) to 1,
+        Regex("""^$TORCH_WORDS (on|off)$""", I) to 1,
+    )
+    private val VOLUME_UP = Regex("""^(?:turn|crank|bring|put) (?:the |it |this )?(?:volume |sound |music )?up(?: the (?:volume|sound|music))?$|^(?:volume|sound) up$|^(?:increase|raise) (?:the )?(?:volume|sound)$|^(?:make it |turn it )?louder$""", I)
+    private val VOLUME_DOWN = Regex("""^(?:turn|bring|put) (?:the |it |this )?(?:volume |sound |music )?down(?: the (?:volume|sound|music))?$|^(?:volume|sound) down$|^(?:decrease|lower|reduce) (?:the )?(?:volume|sound)$|^(?:make it |turn it )?(?:quieter|softer)$""", I)
+    private val VOLUME_SET = Regex("""^(?:(?:set|turn|change|put) (?:the )?(?:volume|sound)(?: level)?|volume) (?:to |at )?(\d{1,3})(?: ?%| percent)?$""", I)
+    private val VOLUME_MAX = Regex("""^(?:max|maximum|full) (?:volume|sound)$|^(?:turn|crank) (?:the )?volume (?:all the way )?up to (?:max|maximum|the max)$""", I)
+    private const val RADIO_WORDS = """(?:the |my )?(wi-?fi|wi fi|bluetooth|blue tooth|airplane mode|aeroplane mode|flight mode)"""
+    private val TOGGLE = listOf(
+        Regex("""^(?:turn|switch|put) (on|off) $RADIO_WORDS$""", I) to (2 to 1),
+        Regex("""^(?:turn|switch|put) $RADIO_WORDS (on|off)$""", I) to (1 to 2),
+        Regex("""^$RADIO_WORDS (on|off)$""", I) to (1 to 2),
+        Regex("""^(enable|disable|activate|deactivate) $RADIO_WORDS$""", I) to (2 to 1),
+    )
+    private val BATTERY = Regex(
+        """^(?:how much battery(?: do i have| is left| have i got| left)?|(?:what(?:'s| is)|check|tell me) (?:my |the )?(?:phone'?s? )?battery(?: level| percentage| percent| status)?|how(?:'s| is) (?:my |the )?battery(?: doing)?|battery(?: level| percentage| status)?|how much charge(?: do i have| is left)?)$""",
+        I,
+    )
+
+    /** The phone's own things: timers, alarms, the torch, volume, radios, battery. */
+    private fun device(q: String): Command? {
+        TIMER.firstNotNullOfOrNull { it.matchEntire(q) }?.let { m -> Spoken.duration(m.groupValues[1])?.let { return Command.Timer(it) } }
+        WAKE_ME.matchEntire(q)?.let { m -> Spoken.time(m.groupValues[1])?.let { return Command.Alarm(it, morning = true) } }
+        ALARM.firstNotNullOfOrNull { it.matchEntire(q) }?.let { m ->
+            val said = m.groupValues[1]
+            Spoken.time(said)?.let { return Command.Alarm(it, morning = "morning" in said.lowercase()) }
+        }
+        TORCH.firstNotNullOfOrNull { (r, g) -> r.matchEntire(q)?.groupValues?.get(g) }?.let { return Command.Torch(it.equals("on", true)) }
+        when {
+            VOLUME_UP.matches(q) -> return Command.Volume(up = true)
+            VOLUME_DOWN.matches(q) -> return Command.Volume(up = false)
+            VOLUME_MAX.matches(q) -> return Command.Volume(percent = 100)
+        }
+        VOLUME_SET.matchEntire(q)?.let { m -> m.groupValues[1].toInt().takeIf { it <= 100 }?.let { return Command.Volume(percent = it) } }
+        TOGGLE.firstNotNullOfOrNull { (r, g) -> r.matchEntire(q)?.let { m -> m.groupValues[g.first] to m.groupValues[g.second] } }?.let { (radio, state) ->
+            val r = when {
+                radio.lowercase().startsWith("blue") -> Radio.BLUETOOTH
+                radio.lowercase().startsWith("w") -> Radio.WIFI
+                else -> Radio.AIRPLANE
+            }
+            return Command.Toggle(r, state.lowercase() in setOf("on", "enable", "activate"))
+        }
+        if (BATTERY.matches(q)) return Command.Battery
+        return null
+    }
+
     /** The question with its "hey Sago, can you" and "for me, please" taken off. */
     fun core(question: String): String = question.replace('’', '\'').replace(LEAD, "").replace(TAIL, "").trim()
 
@@ -70,6 +142,7 @@ object Commands {
             SCREENSHOT.matches(q) -> return Command.Nav(NavAction.SCREENSHOT)
             LOCK.matches(q) -> return Command.Nav(NavAction.LOCK)
         }
+        device(q)?.let { return it }
         SCROLL.matchEntire(q)?.let { m ->
             return Command.Scroll(Direction.valueOf(m.groupValues[3].uppercase()))
         }

@@ -14,6 +14,8 @@
     <uses-permission android:name="android.permission.TURN_SCREEN_ON" />
     <!-- The wake word answers with a tap of the vibration motor too. -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- "Set a timer for 5 minutes": hands the timer or alarm to the clock app without opening it. -->
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
 
     <!-- "Open YouTube": the apps with a launcher icon, found by name. -->
     <queries>
