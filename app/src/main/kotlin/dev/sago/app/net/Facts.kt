@@ -266,7 +266,8 @@ class MoneySource(private val home: () -> String = { runCatching { java.util.Cur
         private fun code(word: String) = CURRENCIES.entries.first { (k, _) -> Regex("^($k)$", RegexOption.IGNORE_CASE).matches(word.trim()) }.value
 
         /** (amount, from, to) for "100 dollars to rupees", "USD to INR", "dollar rate" (to the home currency). */
-        fun fx(question: String, home: String): Triple<Double, String, String>? {
+        fun fx(asked: String, home: String): Triple<Double, String, String>? {
+            val question = plain(asked)
             PAIR.find(question)?.let { m ->
                 val from = code(m.groupValues[2])
                 val to = code(m.groupValues[3])
@@ -283,6 +284,22 @@ class MoneySource(private val home: () -> String = { runCatching { java.util.Cur
         }
 
         private fun money(v: Double, cur: String) = "%,.2f %s".format(Locale.US, v, cur)
+
+        private val SYMBOLS = listOf(
+            Regex("""\$\s*(\d+(?:\.\d+)?)""") to "dollars", Regex("""₹\s*(\d+(?:\.\d+)?)""") to "rupees",
+            Regex("""\b[Rr][Ss]\.?\s*(\d+(?:\.\d+)?)""") to "rupees", Regex("""€\s*(\d+(?:\.\d+)?)""") to "euros",
+            Regex("""£\s*(\d+(?:\.\d+)?)""") to "pounds", Regex("""¥\s*(\d+(?:\.\d+)?)""") to "yen",
+        )
+
+        /**
+         * Amounts as words: "What's$100 in rupees" (how Parakeet wrote it on the phone) becomes
+         * "What's 100 dollars in rupees"; "1,00,000" becomes "100000".
+         */
+        fun plain(question: String): String {
+            var q = question.replace(Regex("""(?<=\d),(?=\d)"""), "")
+            for ((symbol, word) in SYMBOLS) q = q.replace(symbol) { " ${it.groupValues[1]} $word " }
+            return q.replace(Regex("""\s+"""), " ").trim()
+        }
 
         private val UNITS = mapOf(
             "a" to 1, "an" to 1, "one" to 1, "two" to 2, "three" to 3, "four" to 4, "five" to 5, "six" to 6, "seven" to 7, "eight" to 8,
