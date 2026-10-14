@@ -102,6 +102,8 @@ class VoiceLoop(
     private var speechDbSum = 0.0
     private var speechFrames = 0
     @Volatile private var replyId: String? = null
+    /** The user went on before the reply was created: take it back as soon as it is. */
+    @Volatile private var retractOnCreate = false
     /** When listening last ended on its own, for telling a late "I'm done" tap from a stop. */
     @Volatile private var endpointNs = 0L
     private var speechEndNs = 0L
@@ -376,6 +378,7 @@ class VoiceLoop(
         bargeRun = 0
         bargeMiss = 0
         replyId = null
+        retractOnCreate = false
         val endNs = speechEndNs
         val heard = heardMs
         var firstTextMs: Double? = null
@@ -401,8 +404,14 @@ class VoiceLoop(
             screen = screenContext?.invoke(),
             hooks = Assistant.Hooks(
                 onReplyCreated = { id ->
-                    replyId = id
-                    assistant.annotate(id) { it.copy(heardMs = heard) }
+                    if (retractOnCreate) {
+                        // The user went on before this reply existed: it answers half a question.
+                        retractOnCreate = false
+                        assistant.retract(id)
+                    } else {
+                        replyId = id
+                        assistant.annotate(id) { it.copy(heardMs = heard) }
+                    }
                 },
                 onDelta = chunker::add,
                 onFiller = { speaker.say(SpeechChunker.Chunk(it, 0, 0)) },
@@ -452,12 +461,14 @@ class VoiceLoop(
         speakStartNs = 0L
         val reply = replyId
         val sinceEndMs = (System.nanoTime() - speechEndNs) / 1_000_000
-        if (reply != null && (silentSoFar || sinceEndMs < CONTINUE_MS)) {
+        // No reply yet means the question went out a moment ago: on the phone the user went on 14 ms
+        // after the endpoint, and "…in its latest" and "Monetary policy." were answered separately.
+        if ((reply != null || _state.value == VoiceState.THINKING) && (silentSoFar || sinceEndMs < CONTINUE_MS)) {
             // The same question: the user paused mid-sentence and went on ("Convert one litre into…
             // millilitres" became "Convert one liter into." and "Bismillah."). Sago may have begun to
             // answer the first half; take that back and transcribe the whole question again.
             Log.i(TAG, "The user went on %d ms after a pause; asking the whole question again".format(sinceEndMs))
-            assistant.retract(reply)
+            if (reply != null) assistant.retract(reply) else retractOnCreate = true
             val earlier = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<FloatArray, Boolean>()).apply { addAll(lastUtterance) }
             beginListening(lastUtterance + preRoll.filterNot { it in earlier })
             return
@@ -488,7 +499,8 @@ class VoiceLoop(
         val DANGLING = setOf(
             "the", "a", "an", "of", "to", "in", "on", "at", "for", "with", "from", "by", "about", "into", "than",
             "and", "or", "but", "so", "because", "if", "that", "is", "are", "was", "were", "my", "your", "his", "her",
-            "their", "our", "whats", "whos", "what", "who", "how", "where", "when", "which", "why", "um", "uh",
+            "their", "our", "its", "whats", "whos", "what", "who", "how", "where", "when", "which", "why", "um", "uh",
+            "latest", "new", "current", "recent", "upcoming",
         )
         /** Barge-in must come within this many dB of how loud the user's questions are. */
         const val NEAR_MARGIN_DB = 10.0

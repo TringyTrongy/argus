@@ -23,6 +23,10 @@
         android:theme="@style/Theme.Sago"
         android:enableOnBackInvokedCallback="true"
         android:largeHeap="true">
+        <!-- The page reader's hidden WebView makes no network calls of its own: no usage metrics, no
+             Safe Browsing lookups (pages are read for their text and never shown). -->
+        <meta-data android:name="android.webkit.WebView.MetricsOptOut" android:value="true" />
+        <meta-data android:name="android.webkit.WebView.EnableSafeBrowsing" android:value="false" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

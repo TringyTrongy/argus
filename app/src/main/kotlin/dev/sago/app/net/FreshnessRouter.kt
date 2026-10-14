@@ -31,6 +31,10 @@ object FreshnessRouter {
         "price", "prices", "cost of", "stock", "shares?", "share price", "exchange rate", "rate of", "bitcoin", "crypto", "petrol", "gold rate",
         "election", "elected", "president", "prime minister", "chief minister", "ceo", "minister", "governor", "mayor",
         "release date", "released", "launch(ed)?", "version", "update", "traffic", "open now", "live",
+        "announce(d|ment|ments|s)?", "new features?", "what's new", "features of", "specs", "specifications", "changes in",
+        // A product with a version number is likely newer than the model: asked about Android 17, it
+        // answered from memory about Android 7.
+        "(android|ios|ipados|macos|windows|iphone|pixel|galaxy s|gemini|gpt|claude|chatgpt|llama|playstation|xbox) ?\\d+",
     )
     private val YEAR = Regex("""\b(20\d{2})\b""")
 

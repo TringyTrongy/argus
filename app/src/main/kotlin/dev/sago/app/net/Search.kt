@@ -16,7 +16,8 @@ import java.net.URLEncoder
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 
-data class SearchResult(val title: String, val site: String, val date: String?, val snippet: String)
+/** One search result; [url] when there is a page the model may ask to read in full. */
+data class SearchResult(val title: String, val site: String, val date: String?, val snippet: String, val url: String? = null)
 
 /** A web search provider. Implementations do one HTTP request and never retry. */
 interface SearchBackend {
@@ -41,7 +42,7 @@ class ExaSearch(private val key: String) : SearchBackend {
             val r = e.asJsonObject
             val url = r.str("url") ?: return@mapNotNull null
             val snippet = r.getAsJsonArray("highlights")?.joinToString(" ") { it.asString }?.ifBlank { null } ?: r.str("text")?.take(400)
-            SearchResult(r.str("title").orEmpty(), host(url), r.str("publishedDate")?.take(10), snippet.orEmpty())
+            SearchResult(r.str("title").orEmpty(), host(url), r.str("publishedDate")?.take(10), snippet.orEmpty(), url)
         }.orEmpty()
     }
 }
@@ -67,7 +68,7 @@ class BraveSearch(private val key: String) : SearchBackend {
             val r = e.asJsonObject
             val link = r.str("url") ?: return@mapNotNull null
             val extra = r.getAsJsonArray("extra_snippets")?.take(2)?.joinToString(" ") { it.asString }.orEmpty()
-            SearchResult(r.str("title").orEmpty(), host(link), r.str("page_age")?.take(10) ?: r.str("age"), stripTags("${r.str("description").orEmpty()} $extra").trim())
+            SearchResult(r.str("title").orEmpty(), host(link), r.str("page_age")?.take(10) ?: r.str("age"), stripTags("${r.str("description").orEmpty()} $extra").trim(), link)
         }.orEmpty()
     }
 }
@@ -111,7 +112,7 @@ class DuckDuckGoSearch : SearchBackend {
             val href = LINK.find(block)?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() } ?: return@mapNotNull null
             val target = TARGET.find(href)?.groupValues?.get(1)?.let { java.net.URLDecoder.decode(it, "UTF-8") } ?: href
             if ("duckduckgo.com/y.js" in target) return@mapNotNull null
-            SearchResult(title, host(target), null, SNIPPET.find(block)?.groupValues?.get(1)?.let(::text).orEmpty())
+            SearchResult(title, host(target), null, SNIPPET.find(block)?.groupValues?.get(1)?.let(::text).orEmpty(), target)
         }.take(8)
 
         private fun text(html: String) = android.text.Html.fromHtml(html, android.text.Html.FROM_HTML_MODE_LEGACY).toString().trim()
@@ -141,6 +142,11 @@ class SearchService(private val context: Context, private val settings: Settings
         CryptoSource(),
         NewsSource(),
     )
+
+    private val reader = PageReader(context, network)
+
+    /** The main text of a result's page, read in a hidden browser; null offline or when nothing readable came back. */
+    suspend fun read(url: String): Page? = if (online()) reader.read(url) else null
 
     /** A free source knows this kind of question (money, weather, officeholders, news): worth looking up. */
     fun hasFactSource(question: String): Boolean = facts.any { it.handles(question) }

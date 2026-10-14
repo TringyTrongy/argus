@@ -134,6 +134,20 @@ class AppGraph(context: Context) {
                 IntentFilter("dev.sago.app.LLM_PROBE"),
                 Context.RECEIVER_EXPORTED,
             )
+            // `adb shell am broadcast -a dev.sago.app.READ_PAGE --es url https://...`: what the page reader gets.
+            context.registerReceiver(
+                object : BroadcastReceiver() {
+                    override fun onReceive(c: Context, i: Intent) {
+                        val url = i.getStringExtra("url") ?: return
+                        scope.launch {
+                            val page = search.read(url)
+                            android.util.Log.i("Sago", "Read test: \"${page?.title}\" ${page?.text?.take(400)?.replace('\n', ' ')}")
+                        }
+                    }
+                },
+                IntentFilter("dev.sago.app.READ_PAGE"),
+                Context.RECEIVER_EXPORTED,
+            )
         }
     }
 }

@@ -50,4 +50,10 @@ class FreshnessRouterTest {
         assertEquals("what's the weather in Chennai", FreshnessRouter.query("Hey Sago, can you tell me what's the weather in Chennai?"))
         assertEquals(12, FreshnessRouter.query((1..30).joinToString(" ") { "w$it" }).split(" ").size)
     }
+
+    @Test fun searchesForAnnouncementsAndNewVersions() {
+        assertEquals(Route.FORCE, FreshnessRouter.route("What did the RBI announce in its latest monetary policy?"))
+        assertEquals(Route.FORCE, FreshnessRouter.route("What are the main new features in Android 17?"))
+        assertEquals(Route.FORCE, FreshnessRouter.route("What are the specs of the iPhone 18?"))
+    }
 }

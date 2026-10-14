@@ -123,6 +123,8 @@ class Assistant(
                     withTimeoutOrNull(LOAD_WAIT_MS) { engine.state.first { it !is EngineState.Loading } }
                 }
                 val model = (engine.state.value as? EngineState.Ready)?.model ?: error("The model isn't ready yet")
+                // Taken back already (the user went on mid-sentence): no search, no model.
+                if (stopRequested) throw IllegalStateException("retracted")
                 val question = text.trim()
                 // "What's hundred dollars in rupees" has no word the router looks for, and the model
                 // answered from memory (8,085 against the day's 9,528): a question a free source knows is looked up.
@@ -143,14 +145,18 @@ class Assistant(
                 // search set up the model isn't told about searching at all: told it "could not search",
                 // E2B and E4B answered "Who's the Chief Minister of Tamil Nadu?" with a refusal.
                 var preface: String? = null
+                // This turn's latest search results, which read_page refers to by number.
+                var results: List<dev.sago.app.net.SearchResult> = emptyList()
                 if (route == Route.FORCE && !search.configured) offline = true
                 if (route == Route.FORCE && search.configured) {
                     filler()
                     preface = when (val o = search.search(FreshnessRouter.query(question), recency, question)) {
                         is SearchService.Outcome.Found -> {
                             searches++
+                            results = o.results
                             "Web search results from just now (${o.provider}):\n${SearchService.format(o.results)}\n\n" +
-                                "Answer from these results in at most two spoken sentences and name the source."
+                                "Answer from these results in at most two spoken sentences and name the source." +
+                                (if (o.results.any { it.url != null }) " If they don't hold the answer, call read_page with the number of the most promising result." else "")
                         }
                         is SearchService.Outcome.Unavailable -> {
                             offline = true
@@ -182,18 +188,33 @@ class Assistant(
                     store.updateTurn(reply.id) { it.copy(text = (it.text + delta).trimStart()) }
                     hooks?.onDelta?.invoke(delta)
                 }
+                if (stopRequested) throw IllegalStateException("retracted")
                 val first = engine.run { e -> chatFor(e, prior).send(parts, onText) }
                 var result = first
-                // The model asked to search: run it and hand the results back, at most twice.
+                // The model asked to search or to read a result's page: do it and hand the outcome back, at most three times.
                 var rounds = 0
-                while (rounds < 2 && interruptedAt == null && !stopRequested) {
-                    val call = result.toolCalls.firstOrNull { it.name == WEB_SEARCH.name } ?: break
+                while (rounds < 3 && interruptedAt == null && !stopRequested) {
+                    val call = result.toolCalls.firstOrNull { it.name == WEB_SEARCH.name || it.name == READ_PAGE.name } ?: break
                     rounds++
                     filler()
+                    if (call.name == READ_PAGE.name) {
+                        val n = call.arguments["result"]?.toString()?.toDoubleOrNull()?.toInt()
+                        val target = n?.let { results.getOrNull(it - 1) }
+                        val page = target?.url?.let { search.read(it) }
+                        if (page != null) searches++
+                        val response = when {
+                            target == null -> mapOf("error" to "There is no result number $n. Answer from the results you have.")
+                            page == null -> mapOf("error" to "That page could not be read. Answer from the snippets you have.")
+                            else -> mapOf("source" to target.site, "title" to page.title, "text" to page.text)
+                        }
+                        result = engine.run { checkNotNull(chat).sendToolResults(listOf(READ_PAGE.name to gson.toJson(response)), onText) }
+                        continue
+                    }
                     val q = FreshnessRouter.query(call.arguments["query"]?.toString().orEmpty().ifBlank { question })
                     val response = when (val o = search.search(q, recency)) {
                         is SearchService.Outcome.Found -> {
                             searches++
+                            results = o.results
                             mapOf("results" to SearchService.format(o.results), "source" to o.provider)
                         }
                         is SearchService.Outcome.Unavailable -> {
@@ -382,7 +403,7 @@ class Assistant(
                 temperature = 0.7,
                 topK = 40,
                 maxOutputTokens = MAX_OUTPUT_TOKENS,
-                tools = if (search.configured) listOf(WEB_SEARCH) else emptyList(),
+                tools = if (search.configured) listOf(WEB_SEARCH, READ_PAGE) else emptyList(),
                 history = historyOf(prior),
                 prefillOnCreate = true,
             ),
@@ -462,6 +483,13 @@ class Assistant(
         val gson = com.google.gson.Gson()
 
         /** One argument only: small models pass single-argument calls far more reliably (research §7). */
+        /** One argument, a number from the result list: easier for a small model than a URL. */
+        val READ_PAGE = ToolSpec(
+            name = "read_page",
+            description = "Read the full text of one of your search results when its snippet doesn't answer the question.",
+            params = listOf(ToolSpec.Param("result", "integer", "The result's number from the list, like 1")),
+        )
+
         val WEB_SEARCH = ToolSpec(
             name = "web_search",
             description = "Search the web for facts that change: news, prices, scores, weather, current officeholders, " +
