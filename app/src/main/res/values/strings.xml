@@ -143,7 +143,7 @@
     <string name="setup_assistant_detail">Hold the power button to ask about your screen</string>
     <string name="setup_wake">“Hey Sago”</string>
     <string name="setup_wake_detail">Always listening for its name. Uses battery and may wake by mistake a few times a day.</string>
-    <string name="setup_wake_missing">Needs the wake-word model on the phone</string>
+    <string name="setup_wake_missing">Needs the speech models on the phone</string>
     <string name="setup_wake_needs_assistant">Works with the screen off only when Sago is the default assistant</string>
     <string name="settings_setup">Setup checklist</string>
     <string name="settings_voice">Voice</string>

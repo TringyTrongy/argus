@@ -27,8 +27,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
@@ -110,6 +112,10 @@ class Assistant(
                 store.addTurn(asked)
                 store.addTurn(reply)
                 hooks?.onReplyCreated?.invoke(reply.id)
+                // A model still loading (first start, or a swap): wait for it rather than drop the question.
+                if (engine.state.value is EngineState.Loading) {
+                    withTimeoutOrNull(LOAD_WAIT_MS) { engine.state.first { it !is EngineState.Loading } }
+                }
                 val model = (engine.state.value as? EngineState.Ready)?.model ?: error("The model isn't ready yet")
                 val question = text.trim()
                 val route = FreshnessRouter.route(question, hasScreen = screenText != null || imageFile != null)
@@ -153,7 +159,8 @@ class Assistant(
                                 "Text on the screen:\n$screenText\n\nQuestion: $question"
                         else -> question
                     }
-                    val full = listOfNotNull(cutNote.also { cutNote = null }, preface, body.ifEmpty { null }).joinToString("\n\n")
+                    val clock = Clock.preface(question)
+                    val full = listOfNotNull(cutNote.also { cutNote = null }, preface, clock, body.ifEmpty { null }).joinToString("\n\n")
                     if (full.isNotEmpty()) add(Part.Text(full))
                 }
                 val onText: (String) -> Unit = { delta ->
@@ -402,6 +409,8 @@ class Assistant(
         const val CHAT_MAX_AGE_MS = 60 * 60 * 1000L
         /** Below this much screen text, the screenshot carries the content and gets the full image budget. */
         const val RICH_SCREEN_TEXT_CHARS = 300
+        /** E4B loads in about 7-14 s on the phone; a question asked meanwhile waits this long at most. */
+        const val LOAD_WAIT_MS = 30_000L
         val gson = com.google.gson.Gson()
 
         /** One argument only: small models pass single-argument calls far more reliably (research §7). */

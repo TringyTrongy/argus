@@ -2,34 +2,51 @@ package dev.sago.app.voice
 
 import android.content.Context
 import android.util.Log
-import com.k2fsa.sherpa.onnx.FeatureConfig
-import com.k2fsa.sherpa.onnx.KeywordSpotter
-import com.k2fsa.sherpa.onnx.KeywordSpotterConfig
-import com.k2fsa.sherpa.onnx.OnlineModelConfig
-import com.k2fsa.sherpa.onnx.OnlineStream
-import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
 import dev.sago.app.engine.PowerPolicy
+import dev.sago.core.speech.MoonshineAsr
+import dev.sago.core.speech.SileroVad
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.ArrayDeque
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 enum class WakeState { OFF, MISSING_MODEL, PAUSED, LISTENING }
 
 /**
- * "Hey Sago", always on while enabled. Silero VAD gates a sherpa-onnx open-vocabulary keyword
- * spotter, so the spotter only runs when someone is talking. A hit starts a voice turn; the voice
- * loop cancels quietly if no question follows (the confirmation stage).
+ * What a wake hands the voice loop: the running microphone and its queue (so nothing said after
+ * the name is lost), the audio of the window so far, and how loudly the phrase was said. The
+ * transcript comes along so nothing is transcribed twice: the [stream] still open mid-sentence, or
+ * the finished [text] when the speaker had already paused (with when their speech ended). With
+ * neither, the voice loop transcribes [audio] again.
+ */
+class WakeHandoff(
+    val levelDb: Double,
+    val mic: MicCapture,
+    val frames: LinkedBlockingQueue<FloatArray>,
+    val audio: List<FloatArray>,
+    val stream: MoonshineAsr.Stream?,
+    val text: String?,
+    val speechEndNs: Long,
+)
+
+/**
+ * "Hey Sago", always on while enabled. The speech recogniser that answers questions also listens
+ * for its name: every stretch of speech opens a short window that Moonshine transcribes (biased
+ * toward "Sago"), and [WakePhrase] looks for the greeting and the name in the text.
  *
- * A custom-trained first stage (microWakeWord or livekit-wakeword, research §3.4) can replace the
- * spotter behind [detect] later; the spotter then becomes the verifier.
+ * It replaced a 3.3M-parameter keyword spotter that heard none of the owner's "Hey Argus" attempts
+ * in a day of logs, loud and clear ones included. Silero VAD keeps the recogniser off in silence,
+ * and windows are capped so long talk (a TV) is transcribed in overlapping pieces, never as one
+ * growing line.
  *
- * The microphone is shared: listening pauses while a voice turn has it.
+ * The microphone is shared: on a wake it passes, still recording, to the voice loop.
  */
 class WakeWord(
     private val context: Context,
@@ -37,24 +54,26 @@ class WakeWord(
     private val voice: VoiceLoop,
     private val power: PowerPolicy,
     private val scope: CoroutineScope,
-    /** Gets the wake phrase's loudness (dBFS), so the question that follows can be told from the room. */
-    private val onWake: (levelDb: Double) -> Unit,
+    /** Takes the wake; returns false when no voice turn could start (the mic is then closed here). */
+    private val onWake: (WakeHandoff) -> Boolean,
 ) {
     private val _state = MutableStateFlow(WakeState.OFF)
     val state: StateFlow<WakeState> = _state.asStateFlow()
 
     @Volatile private var enabled = false
-    private var mic: MicCapture? = null
-    private var worker: Thread? = null
-    private val frames = LinkedBlockingQueue<FloatArray>(256)
     @Volatile private var running = false
-
-    val dir: File get() = File(speech.dir, "kws")
+    private var worker: Thread? = null
+    /**
+     * Who owns the running mic: this class until a wake claims it for the voice loop. Guarded by
+     * [micLock], never by this object's monitor, which [stop] holds while it waits for the worker.
+     */
+    private var mic: MicCapture? = null
+    private val micLock = Any()
 
     init {
         // Pause for voice turns and for heat, Battery Saver or a low battery; resume after.
         scope.launch {
-            combine(voice.state, power.state) { v, p -> v to p }.collect { apply() }
+            combine(voice.state, power.state, speech.state) { _, _, _ -> }.collect { apply() }
         }
     }
 
@@ -65,117 +84,181 @@ class WakeWord(
 
     @Synchronized
     private fun apply() {
+        val s = speech.state.value
         val want = enabled && voice.state.value == VoiceState.IDLE && power.state.value.wakeWordAllowed
         when {
             !enabled -> { stop(); _state.value = WakeState.OFF }
-            !modelPresent() -> { stop(); _state.value = WakeState.MISSING_MODEL }
-            !want -> { stop(); _state.value = WakeState.PAUSED }
+            s is SpeechState.Missing || s is SpeechState.Failed -> { stop(); _state.value = WakeState.MISSING_MODEL }
+            !want || s !is SpeechState.Ready -> { stop(); _state.value = WakeState.PAUSED }
             else -> { start(); _state.value = WakeState.LISTENING }
         }
     }
 
-    fun modelPresent(): Boolean = listOf(ENCODER, DECODER, JOINER, TOKENS, KEYWORDS).all { File(dir, it).exists() } &&
-        File(speech.dir, "silero_vad.onnx").exists()
-
     private fun start() {
         if (running) return
+        val frames = LinkedBlockingQueue<FloatArray>(QUEUE)
+        val capture = runCatching { MicCapture { frames.offer(it) }.also { it.start() } }
+            .onFailure { Log.e(TAG, "Wake word microphone failed", it) }
+            .getOrNull() ?: return
         running = true
-        frames.clear()
-        worker = Thread({ detect() }, "sago-wake").apply { start() }
-        mic = runCatching { MicCapture { frames.offer(it) }.also { it.start() } }
-            .onFailure { Log.e(TAG, "Wake word microphone failed", it); running = false }
-            .getOrNull()
+        synchronized(micLock) { mic = capture }
+        worker = Thread({ detect(capture, frames) }, "sago-wake").apply { start() }
     }
 
     private fun stop() {
-        if (!running) return
         running = false
-        mic?.stop()
-        mic = null
-        worker?.join(300)
+        worker?.join(500)
         worker = null
+        // A wake that claimed the mic first has already taken it to the voice loop.
+        synchronized(micLock) { mic?.stop(); mic = null }
     }
 
-    private fun detect() {
-        var spotter: KeywordSpotter? = null
-        var stream: OnlineStream? = null
-        var vad: dev.sago.core.speech.SileroVad? = null
+    /** One stretch of speech being transcribed. */
+    private inner class Window(seed: Collection<FloatArray>) {
+        val audio = ArrayList<FloatArray>(seed)
+        @Volatile var text = ""
+        /** Partial transcripts in a row that contained the phrase. */
+        @Volatile var hits = 0
+        val stream: MoonshineAsr.Stream = speech.asr.Stream { t ->
+            text = t
+            hits = if (WakePhrase.heard(t)) hits + 1 else 0
+        }
+        /** The last second of speech frames' loudness: the phrase, not the talk before it. */
+        private val speechDb = ArrayDeque<Double>()
+        var asrNs = 0L
+
+        init { push(seed) }
+
+        fun push(frames: Collection<FloatArray>) {
+            val t0 = System.nanoTime()
+            for (f in frames) stream.push(f)
+            asrNs += System.nanoTime() - t0
+        }
+
+        fun add(frame: FloatArray, talking: Boolean, db: Double) {
+            audio.add(frame)
+            if (talking) {
+                speechDb.addLast(db)
+                if (speechDb.size > LEVEL_FRAMES) speechDb.removeFirst()
+            }
+            push(listOf(frame))
+        }
+
+        val ms: Int get() = audio.size * FRAME_MS
+
+        /** The phrase's loudness: the louder half of its last second of speech, i.e. its vowels. */
+        fun level(): Double = speechDb.sortedDescending().take(maxOf(1, speechDb.size / 2)).average().takeIf { !it.isNaN() } ?: -40.0
+
+        fun finish(): String {
+            val t0 = System.nanoTime()
+            text = stream.finish()
+            asrNs += System.nanoTime() - t0
+            return text
+        }
+    }
+
+    private fun detect(capture: MicCapture, frames: LinkedBlockingQueue<FloatArray>) {
+        var vad: SileroVad? = null
+        var window: Window? = null
+        var handedOff = false
+        var failed = false
+        // For the log: how much listening cost, so the battery price is measured, not guessed.
+        var windows = 0
+        var audioMs = 0L
+        var asrNs = 0L
+        var reportNs = System.nanoTime()
         try {
-            spotter = KeywordSpotter(
-                null,
-                KeywordSpotterConfig(
-                    featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
-                    modelConfig = OnlineModelConfig(
-                        transducer = OnlineTransducerModelConfig(
-                            encoder = File(dir, ENCODER).absolutePath,
-                            decoder = File(dir, DECODER).absolutePath,
-                            joiner = File(dir, JOINER).absolutePath,
-                        ),
-                        tokens = File(dir, TOKENS).absolutePath,
-                        numThreads = 1,
-                    ),
-                    keywordsFile = File(dir, KEYWORDS).absolutePath,
-                    keywordsThreshold = THRESHOLD,
-                ),
-            )
-            stream = spotter.createStream("")
-            // A separate VAD instance: the voice loop's is busy with its own frames.
-            vad = dev.sago.core.speech.SileroVad(File(speech.dir, "silero_vad.onnx"))
-            var speechTail = 0 // frames to keep feeding the spotter after speech stops
-            val preRoll = java.util.ArrayDeque<FloatArray>()
+            // A separate VAD instance: the voice loop's keeps its own state.
+            vad = SileroVad(File(speech.dir, "silero_vad.onnx"))
+            val recent = ArrayDeque<FloatArray>() // the audio just before speech starts
+            var silentMs = 0
             Log.i(TAG, "Wake word listening")
-            // One line per stretch of speech, so a missed "Hey Sago" shows whether it was heard at all.
-            var heardFrames = 0
-            var peakDb = -120.0
-            val recentDb = java.util.ArrayDeque<Double>() // the last second of speech frames
             while (running) {
                 val frame = frames.poll(100, TimeUnit.MILLISECONDS) ?: continue
-                val talking = vad.probability(frame) > 0.4f
-                if (talking) {
-                    val db = dbfs(frame)
-                    heardFrames++
-                    peakDb = maxOf(peakDb, db)
-                    recentDb.addLast(db)
-                    if (recentDb.size > 32) recentDb.removeFirst()
-                } else if (speechTail == 1 && heardFrames > 0) {
-                    Log.i(TAG, "Wake word: speech %d ms, peak %.0f dBFS, no match".format(heardFrames * 32, peakDb))
-                    heardFrames = 0
-                    peakDb = -120.0
-                }
-                val onset = speechTail == 0 && talking
-                speechTail = if (talking) TAIL_FRAMES else maxOf(0, speechTail - 1)
-                if (speechTail == 0) {
-                    preRoll.addLast(frame)
-                    if (preRoll.size > PRE_ROLL_FRAMES) preRoll.removeFirst()
+                val p = vad.probability(frame)
+                val talking = p > SPEECH_P
+                silentMs = if (p < SILENCE_P) silentMs + FRAME_MS else 0
+                val w = window
+                if (w == null) {
+                    recent.addLast(frame)
+                    if (!talking) {
+                        while (recent.size > PRE_ROLL_FRAMES) recent.removeFirst()
+                        continue
+                    }
+                    // Speech: transcribe from a little before it (the VAD rises a few frames into "Hey").
+                    window = Window(recent.toList())
+                    recent.clear()
                     continue
                 }
-                if (onset) {
-                    // The VAD rises a few frames into a word; without the audio before it the spotter
-                    // heard "-ey Sago" and missed loud, clear attempts on the phone.
-                    spotter.reset(stream)
-                    for (f in preRoll) stream.acceptWaveform(f, 16000)
-                    preRoll.clear()
+                w.add(frame, talking, dbfs(frame))
+                val ended = silentMs >= END_SILENCE_MS
+                val full = w.ms >= WINDOW_MS
+                var finished = false
+                val heard = when {
+                    w.hits >= 2 -> true // seen in two partials in a row: stable, don't wait for a pause
+                    ended || full -> { finished = true; WakePhrase.heard(w.finish()) }
+                    else -> false
                 }
-                stream.acceptWaveform(frame, 16000)
-                while (spotter.isReady(stream)) spotter.decode(stream)
-                val hit = spotter.getResult(stream).keyword
-                if (hit.isNotBlank()) {
-                    // The phrase's level: the louder half of its last second, i.e. its vowels.
-                    val level = recentDb.sortedDescending().take(maxOf(1, recentDb.size / 2)).average()
-                    Log.i(TAG, "Wake word: $hit (speech %d ms, peak %.0f dBFS, level %.0f dBFS)".format(heardFrames * 32, peakDb, level))
-                    spotter.reset(stream)
+                if (!heard && !ended && !full) continue
+                window = null
+                windows++
+                audioMs += w.ms
+                asrNs += w.asrNs
+                if (heard) {
+                    // Take the mic for the voice loop, unless a stop() got there first and closed it.
+                    val claimed = synchronized(micLock) { (running && mic === capture).also { if (it) mic = null } }
+                    if (!claimed) {
+                        w.stream.close()
+                        break
+                    }
                     running = false
-                    // Hand the microphone to the voice loop.
-                    scope.launch { mic?.stop(); mic = null; onWake(level) }
+                    handedOff = true
+                    // Behind real time by what is still queued: when the speaker actually stopped.
+                    val endNs = System.nanoTime() - (silentMs + frames.size * FRAME_MS) * 1_000_000L
+                    Log.i(TAG, "Wake: \"%s\" (%d ms of audio, level %.0f dBFS, transcribing took %.0f ms, %s)".format(
+                        w.text, w.ms, w.level(), w.asrNs / 1e6, if (ended) "after a pause" else "mid-sentence"))
+                    if (finished) w.stream.close()
+                    val handoff = WakeHandoff(
+                        w.level(), capture, frames, w.audio.toList(),
+                        stream = if (finished) null else w.stream,
+                        // A full window was cut mid-sentence: its text is only part of the question.
+                        text = if (finished && ended) w.text else null,
+                        speechEndNs = endNs,
+                    )
+                    scope.launch { if (!onWake(handoff)) rejected(handoff) }
+                    break
+                }
+                if (WakePhrase.nearMiss(w.text)) Log.i(TAG, "Wake: near miss \"%s\" (%d ms)".format(w.text, w.ms))
+                w.stream.close()
+                // Long talk goes on in a new window that repeats the last second, so a "Hey Sago"
+                // across the cut is still heard whole.
+                if (full && !ended) window = Window(w.audio.takeLast(OVERLAP_FRAMES))
+                if (System.nanoTime() - reportNs > REPORT_NS) {
+                    Log.i(TAG, "Wake: %d windows, %.0f s of speech transcribed in %.1f s".format(windows, audioMs / 1000.0, asrNs / 1e9))
+                    windows = 0; audioMs = 0; asrNs = 0; reportNs = System.nanoTime()
                 }
             }
         } catch (t: Throwable) {
             Log.e(TAG, "Wake word stopped", t)
+            failed = true
         } finally {
-            stream?.release()
-            spotter?.release()
+            if (!handedOff) window?.stream?.close()
             vad?.close()
         }
+        if (failed) {
+            // Give the mic back and try again shortly, rather than show "listening" with nobody listening.
+            running = false
+            synchronized(micLock) { if (mic === capture) { mic = null; capture.stop() } }
+            scope.launch { delay(RETRY_MS); apply() }
+        }
+    }
+
+    /** The wake found no voice turn to start: close the mic and transcript, and listen again. */
+    private fun rejected(handoff: WakeHandoff) {
+        Log.w(TAG, "Wake ignored: voice isn't ready")
+        handoff.stream?.close()
+        handoff.mic.stop()
+        apply()
     }
 
     private fun dbfs(frame: FloatArray): Double {
@@ -186,14 +269,18 @@ class WakeWord(
 
     private companion object {
         const val TAG = "Sago"
-        const val ENCODER = "encoder.onnx"
-        const val DECODER = "decoder.onnx"
-        const val JOINER = "joiner.onnx"
-        const val TOKENS = "tokens.txt"
-        /** "Hey Sago" tokenised for the spotter's BPE units (scripts/fetch-wake-model.ps1 writes it). */
-        const val KEYWORDS = "keywords.txt"
-        const val THRESHOLD = 0.25f
-        const val TAIL_FRAMES = 20 // about 640 ms
+        const val FRAME_MS = 32
+        const val QUEUE = 1024
+        const val SPEECH_P = 0.5f
+        const val SILENCE_P = 0.35f
         const val PRE_ROLL_FRAMES = 10 // about 320 ms before the VAD fires
+        /** A pause this long ends the phrase: transcribe what's left and decide. */
+        const val END_SILENCE_MS = 400
+        /** "Hey Sago" takes under a second; windows stop here and long talk is cut into pieces. */
+        const val WINDOW_MS = 3000
+        const val OVERLAP_FRAMES = 31 // about a second
+        const val LEVEL_FRAMES = 32 // about a second
+        const val RETRY_MS = 5_000L
+        const val REPORT_NS = 10 * 60 * 1_000_000_000L
     }
 }

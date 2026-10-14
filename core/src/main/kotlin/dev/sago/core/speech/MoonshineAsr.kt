@@ -51,6 +51,17 @@ class MoonshineAsr(val size: Size, private val modelDir: File) : AutoCloseable {
         return (System.nanoTime() - t0) / 1e9
     }
 
+    /**
+     * Words recognition should lean toward, such as the assistant's name, which a general model
+     * otherwise spells as whatever common word sounds closest. Streaming models only.
+     */
+    fun setKeyterms(terms: List<String>) = transcriber.setKeyterms(terms)
+
+    /** Seconds of audio between transcription passes, so how often partial text updates (library default 0.5). */
+    var updateInterval: Double
+        get() = transcriber.updateInterval
+        set(value) { transcriber.updateInterval = value }
+
     data class Result(
         val text: String,
         /**
@@ -125,9 +136,11 @@ class MoonshineAsr(val size: Size, private val modelDir: File) : AutoCloseable {
 
     /**
      * A live transcription: [push] microphone audio as it arrives, read partial text through
-     * [onText], and [finish] when the speaker is done. One thread at a time.
+     * [onText], and [finish] when the speaker is done. One thread at a time; a stream can pass to
+     * another thread (the wake word hands its stream to the voice loop) with a new [onText].
      */
-    inner class Stream(private val onText: (String) -> Unit = {}) : AutoCloseable {
+    inner class Stream(onText: (String) -> Unit = {}) : AutoCloseable {
+        @Volatile var onText: (String) -> Unit = onText
         private val handle = transcriber.createStream()
         private val lines = sortedMapOf<Long, String>()
         private val listener = java.util.function.Consumer<TranscriptEvent> { ev ->

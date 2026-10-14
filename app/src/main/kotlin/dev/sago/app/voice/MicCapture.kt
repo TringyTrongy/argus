@@ -2,7 +2,9 @@ package dev.sago.app.voice
 
 import android.annotation.SuppressLint
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
+import android.media.AudioRecordingConfiguration
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
@@ -12,6 +14,7 @@ import dev.sago.core.speech.SileroVad
 /**
  * Microphone at 16 kHz mono through the VOICE_COMMUNICATION source (echo-cancelled), delivered as
  * float frames of [SileroVad.WINDOW] samples on a dedicated thread. [onFrame] must return quickly.
+ * The wake word hands its running capture to the voice loop, so nothing said after "Hey Sago" is lost.
  */
 class MicCapture(private val onFrame: (FloatArray) -> Unit) {
 
@@ -30,6 +33,18 @@ class MicCapture(private val onFrame: (FloatArray) -> Unit) {
         val aec = if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(rec.audioSessionId)?.apply { enabled = true } else null
         val ns = if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(rec.audioSessionId)?.apply { enabled = true } else null
         Log.i(TAG, "Mic: echo canceller ${aec != null}, noise suppressor ${ns != null}")
+        // Android feeds silence to an app while another one has the mic (a call, the camera, another
+        // assistant). Say so in the log: it looks exactly like a wake word that never hears anything.
+        var silenced = false
+        rec.registerAudioRecordingCallback({ it.run() }, object : AudioManager.AudioRecordingCallback() {
+            override fun onRecordingConfigChanged(configs: List<AudioRecordingConfiguration>) {
+                val mine = configs.firstOrNull { it.clientAudioSessionId == rec.audioSessionId } ?: return
+                if (mine.isClientSilenced != silenced) {
+                    silenced = mine.isClientSilenced
+                    Log.w(TAG, if (silenced) "Mic silenced by Android: another app is using it" else "Mic live again")
+                }
+            }
+        })
         running = true
         thread = Thread({
             val shorts = ShortArray(FRAME)

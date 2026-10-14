@@ -121,6 +121,10 @@ class SpeechHost(private val context: Context, private val settings: Settings, p
                 val t0 = System.nanoTime()
                 vad = SileroVad(vadFile)
                 asrCandidate.load()
+                // The wake word is heard by this model too: lean it toward the name, and update the
+                // partial text often enough that "Hey Sago" is caught within a few tenths of a second.
+                runCatching { asrCandidate.setKeyterms(listOf(WAKE_NAME)) }.onFailure { Log.w(TAG, "Keyterms not supported", it) }
+                asrCandidate.updateInterval = ASR_UPDATE_S
                 asr = asrCandidate
                 val chosen = settings.voice.value.takeIf { it.isNotEmpty() }?.let { id -> runCatching { open(id) }.getOrNull()?.let { id to it } }
                 val (id, voice) = chosen ?: autoVoice() ?: run {
@@ -261,6 +265,8 @@ class SpeechHost(private val context: Context, private val settings: Settings, p
         private const val KOKORO_ID = "kokoro"
         private const val SAMPLE = "Hi, I'm Sago. I run entirely on your phone, so you can ask me anything, even offline."
         private const val RETIRE_MS = 120_000L
+        const val WAKE_NAME = "Sago"
+        private const val ASR_UPDATE_S = 0.25
         private const val TAG = "Sago"
     }
 }

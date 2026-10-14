@@ -58,10 +58,10 @@ class AppGraph(context: Context) {
     val speech = SpeechHost(context, settings, scope)
     val voice = VoiceLoop(context, speech, engine, assistant)
     val power = PowerPolicy(context)
-    val wake = WakeWord(context, speech, voice, power, scope) { level ->
-        if (!voice.ready) return@WakeWord
-        Earcon.wake()
-        voice.startFromWake(level)
+    val wake = WakeWord(context, speech, voice, power, scope) { handoff ->
+        if (!voice.ready) return@WakeWord false
+        Earcon.wake(context)
+        if (!voice.startFromWake(handoff)) return@WakeWord false
         // Light the screen so the user sees Sago heard them; with it dark, Android also closed the
         // overlay at once. The overlay keeps it on while it shows; this lock only wakes it.
         @Suppress("DEPRECATION")
@@ -70,6 +70,7 @@ class AppGraph(context: Context) {
             .acquire(3_000)
         // When Sago is the default assistant, show the overlay too (without the screenshot).
         SagoInteractionService.instance?.showSession(Bundle().apply { putBoolean(SagoSession.EXTRA_WAKE, true) }, 0)
+        true
     }
 
     init {

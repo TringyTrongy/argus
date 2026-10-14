@@ -45,6 +45,8 @@ object FreshnessRouter {
         if (q.isEmpty()) return Route.FORBID
         if (EXPLICIT.containsMatchIn(q)) return Route.FORCE
         if (hasScreen || SCREEN.containsMatchIn(q)) return Route.FORBID
+        // The time and date come from the phone's clock ("now" and "today" would otherwise force a search).
+        if (dev.sago.app.chat.Clock.asks(q)) return Route.FORBID
         if (CHAT.containsMatchIn(q) || ACTIONS.find(q)?.range?.first == 0 || MATHS.containsMatchIn(q) || TRANSLATE.containsMatchIn(q)) return Route.FORBID
         if (VOLATILE.containsMatchIn(q)) return Route.FORCE
         if (YEAR.findAll(q).any { it.value.toInt() >= 2025 && it.value.toInt() <= today.year + 1 }) return Route.FORCE

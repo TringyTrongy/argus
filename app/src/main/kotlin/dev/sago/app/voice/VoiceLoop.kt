@@ -63,7 +63,8 @@ class VoiceLoop(
 
     @Volatile private var micLevel = 0f
     private val route = AudioRoute(context)
-    private val frames = LinkedBlockingQueue<FloatArray>(1024)
+    /** This session's microphone frames: a new queue, or the wake word's, handed over with its mic. */
+    @Volatile private var frames = LinkedBlockingQueue<FloatArray>(1024)
     private var mic: MicCapture? = null
     private var worker: Thread? = null
     @Volatile private var out: SpeechOut? = null
@@ -137,42 +138,72 @@ class VoiceLoop(
         endSession()
     }
 
-    /** Voice can run: both the model and the speech models are loaded. */
-    val ready: Boolean get() = engine.state.value is EngineState.Ready && speech.state.value is SpeechState.Ready
+    /**
+     * Voice can run: the speech models are loaded and the model is loaded or loading. A question
+     * asked during a model swap waits for it; "Hey Sago" on a locked phone used to be dropped while
+     * the screen-off swap to E4B ran.
+     */
+    val ready: Boolean get() = engine.state.value.let { it is EngineState.Ready || it is EngineState.Loading } &&
+        speech.state.value is SpeechState.Ready
 
     /**
-     * Starts a turn because "Hey Sago" was heard. If no question follows within 3 s it ends without
-     * a word: that silence is the second check against false wakes.
+     * Starts a turn because "Hey Sago" was heard, on the wake word's still-running mic, with the
+     * phrase's audio so far: "Hey Sago, what's the time?" can come in one breath. If no question
+     * follows within a few seconds it ends without a word. False if no turn could start (the mic is
+     * then still the caller's).
      */
-    fun startFromWake(wakeDb: Double) = start(quiet = true, near = wakeDb, wake = true)
+    fun startFromWake(handoff: WakeHandoff): Boolean = start(quiet = true, near = handoff.levelDb, handoff = handoff)
 
     @Volatile private var quiet = false
 
     /** This session began with "Hey Sago". */
     @Volatile private var fromWake = false
 
-    private fun start(quiet: Boolean, near: Double = userDb, wake: Boolean = false) {
-        if (!ready || sessionOpen) return
+    private fun start(quiet: Boolean, near: Double = userDb, handoff: WakeHandoff? = null): Boolean {
+        if (!ready || sessionOpen) return false
         this.quiet = quiet
-        fromWake = wake
+        fromWake = handoff != null
         nearDb = near
         sessionOpen = true
         val mine = ++session
         try {
+            if (handoff != null) {
+                // Same queue, same order: what was said while the wake word decided is still in it.
+                frames = handoff.frames
+                mic = handoff.mic
+            }
             route.begin()
             SagoService.useMicrophone(context)
-            frames.clear()
-            mic = MicCapture { if (!frames.offer(it)) Log.w(TAG, "Voice thread is behind; dropped a frame") }.also { it.start() }
+            if (handoff == null) {
+                val queue = LinkedBlockingQueue<FloatArray>(1024)
+                frames = queue
+                mic = MicCapture { if (!queue.offer(it)) Log.w(TAG, "Voice thread is behind; dropped a frame") }.also { it.start() }
+            }
         } catch (t: Throwable) {
             Log.e(TAG, "Voice start failed", t)
             _events.tryEmit(VoiceEvent.Failed(t.message ?: "Microphone unavailable"))
             endSession()
-            return
+            return true // the session took the mic and closed it
         }
         speech.warmUp()
         preRoll.clear()
-        beginListening(preRoll = emptyList())
-        worker = Thread({ loop(mine) }, "sago-voice").apply { start() }
+        _state.value = VoiceState.LISTENING
+        // Transcripts are taken over on the voice thread, so the caller (the wake word's handler,
+        // which still has to light the screen) isn't kept waiting.
+        worker = Thread({
+            when {
+                handoff == null -> beginListening(preRoll = emptyList())
+                handoff.text != null -> {
+                    // The speaker had paused: the wake word's transcript is the whole utterance.
+                    beginListening(preRoll = emptyList(), wake = true)
+                    utterance.addAll(handoff.audio)
+                    finishUtterance(given = handoff.text, endNs = handoff.speechEndNs)
+                }
+                else -> beginListening(preRoll = handoff.audio, adopted = handoff.stream, wake = true)
+            }
+            loop(mine, frames)
+        }, "sago-voice").apply { start() }
+        return true
     }
 
     private fun endSession() {
@@ -189,11 +220,23 @@ class VoiceLoop(
 
     // ---- Voice thread -------------------------------------------------------------------------
 
-    private fun loop(mine: Int) {
+    private fun loop(mine: Int, frames: LinkedBlockingQueue<FloatArray>) {
         fun current() = sessionOpen && session == mine
         try {
+            var starvedMs = 0
             while (current()) {
-                val frame = frames.poll(100, TimeUnit.MILLISECONDS) ?: continue
+                val frame = frames.poll(100, TimeUnit.MILLISECONDS)
+                if (frame == null) {
+                    // Every way out of listening runs per frame: a mic that stops delivering would
+                    // leave the session listening for good.
+                    starvedMs += 100
+                    if (starvedMs >= MIC_STARVED_MS && _state.value == VoiceState.LISTENING) {
+                        Log.w(TAG, "The microphone stopped delivering audio; ending the turn")
+                        endSession()
+                    }
+                    continue
+                }
+                starvedMs = 0
                 val db = dbfs(frame)
                 micLevel = ((db + 60) / 50).toFloat().coerceIn(0f, 1f)
                 val p = speech.vad.probability(frame)
@@ -217,11 +260,17 @@ class VoiceLoop(
         }
     }
 
-    private fun beginListening(preRoll: List<FloatArray>) {
-        stream?.close()
+    /**
+     * Starts an utterance from [preRoll], or carries on the wake word's [adopted] stream, which has
+     * already transcribed it. [wake]: this utterance holds the wake phrase, so everything up to it,
+     * however far in, is the room rather than the question.
+     */
+    private fun beginListening(preRoll: List<FloatArray>, adopted: MoonshineAsr.Stream? = null, wake: Boolean = false) {
+        if (stream !== adopted) stream?.close()
         speech.vad.reset()
-        stream = speech.asr.Stream { _partial.value = it }
-        preRoll.forEach { stream?.push(it) }
+        wakeLead = wake
+        val onText: (String) -> Unit = { _partial.value = stripWake(it) }
+        stream = adopted?.also { it.onText = onText } ?: speech.asr.Stream(onText).also { s -> preRoll.forEach { s.push(it) } }
         utterance.clear()
         utterance.addAll(preRoll)
         listenStartNs = System.nanoTime()
@@ -257,24 +306,32 @@ class VoiceLoop(
         }
     }
 
-    private fun finishUtterance() {
+    /** This utterance began with the wake word's window (voice thread). */
+    private var wakeLead = false
+
+    private fun stripWake(text: String) = if (wakeLead) WakePhrase.strip(text, Int.MAX_VALUE) else WakePhrase.strip(text)
+
+    /** Ends the utterance with its transcript ([given] when the wake word already finished it) and answers. */
+    private fun finishUtterance(given: String? = null, endNs: Long? = null) {
         lastUtterance = utterance.toList()
         speakStartNs = 0L
         endpointNs = if (endRequested) 0L else System.nanoTime()
-        speechEndNs = System.nanoTime() - silenceMs * 1_000_000L
-        val text = stream?.finish().orEmpty()
+        speechEndNs = endNs ?: (System.nanoTime() - silenceMs * 1_000_000L)
+        val heardText = given ?: stream?.finish().orEmpty()
         stream?.close()
         stream = null
         heardMs = (System.nanoTime() - speechEndNs) / 1e6
-        if (text.isBlank()) {
+        if (heardText.isBlank()) {
             _events.tryEmit(VoiceEvent.NotHeard)
             endSession()
             return
         }
-        // After a wake, the tail of the phrase or a repeat of it ("A. August." on the phone, when the
-        // dark screen gave no sign Sago had heard) is not the question: keep listening for that.
-        if (fromWake && isWakeEcho(text)) {
-            Log.i(TAG, "Ignoring \"$text\": the wake phrase again")
+        // "Hey Sago" isn't part of the question. Said alone (with a pause before the question), or
+        // repeated in pieces ("A. August." on the phone when the dark screen gave no sign it had
+        // heard), it means: keep listening.
+        val text = stripWake(heardText)
+        if (text.isBlank() || (fromWake && WakePhrase.isOnlyWake(text))) {
+            Log.i(TAG, "Heard \"$heardText\": only the wake phrase, listening for the question")
             beginListening(preRoll = emptyList())
             return
         }
@@ -368,9 +425,6 @@ class VoiceLoop(
         beginListening(preRoll.toList())
     }
 
-    private fun isWakeEcho(text: String): Boolean =
-        text.lowercase().split(Regex("[^a-z]+")).filter { it.isNotEmpty() }.all { it in WAKE_ECHO }
-
     private fun dbfs(frame: FloatArray): Double {
         var sum = 0.0
         for (s in frame) sum += s * s
@@ -388,12 +442,12 @@ class VoiceLoop(
         const val NEAR_MARGIN_DB = 10.0
         /** While listening, speech more than this far below the speaker's level is the room. */
         const val LISTEN_MARGIN_DB = 15.0
-        /** How Moonshine hears "Hey Sago" or a piece of it. */
-        val WAKE_ECHO = setOf("hey", "hi", "a", "ok", "okay", "sago", "august", "angus", "argos", "arcus", "argue", "us")
         /** Speech frames (32 ms) needed before a turn's loudness counts. */
         const val MIN_LEVEL_FRAMES = 10
         const val NO_SPEECH_MS = 7000L
-        const val WAKE_NO_SPEECH_MS = 3000L
+        const val WAKE_NO_SPEECH_MS = 4000L
+        /** No audio at all for this long while listening: the mic is gone. */
+        const val MIC_STARVED_MS = 2000
         const val MAX_UTTERANCE_MS = 30_000L
         const val MAX_UTTERANCE_FRAMES = (MAX_UTTERANCE_MS / FRAME_MS).toInt() + PRE_ROLL_FRAMES
     }
