@@ -154,6 +154,7 @@ class Assistant(
                         is SearchService.Outcome.Found -> {
                             searches++
                             results = o.results
+                            if (debuggable) Log.i(TAG, "Search results given: ${SearchService.format(o.results).replace('\n', ' ')}")
                             "Web search results from just now (${o.provider}):\n${SearchService.format(o.results)}\n\n" +
                                 "Answer from these results in at most two spoken sentences and name the source." +
                                 (if (o.results.any { it.url != null }) " If they don't hold the answer, call read_page with the number of the most promising result." else "")
