@@ -13,11 +13,13 @@ import dev.sago.app.chat.Activity
 import dev.sago.app.chat.Assistant
 import dev.sago.app.engine.EngineState
 import dev.sago.app.engine.PowerPolicy
+import dev.sago.app.voice.ControlMode
 import dev.sago.app.voice.Earcon
 import dev.sago.app.voice.VoiceState
 import dev.sago.app.voice.WakeWord
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import dev.sago.app.data.ConversationStore
 import dev.sago.app.engine.EngineHost
 import dev.sago.app.net.NetworkTracker
@@ -107,12 +109,23 @@ class AppGraph(context: Context) {
         context.registerReceiver(
             object : BroadcastReceiver() {
                 override fun onReceive(c: Context, i: Intent) {
+                    // Nothing on screen to work on: command mode ends with it, and the mic closes.
+                    if (ControlMode.active.value) {
+                        ControlMode.exit("the screen went off")
+                        voice.cancel()
+                    }
                     if (assistant.activity.value == Activity.IDLE && voice.state.value == VoiceState.IDLE) engine.maybeSwap()
                 }
             },
             IntentFilter(Intent.ACTION_SCREEN_OFF),
             Context.RECEIVER_NOT_EXPORTED,
         )
+        // Command mode keeps a voice session open between things to do, and closes it when it ends.
+        scope.launch {
+            ControlMode.active.collect { on ->
+                withContext(Dispatchers.Main) { if (on) voice.startControl() else voice.stopControl() }
+            }
+        }
         // Development builds only: `adb shell am broadcast -a dev.sago.app.ASR_BENCH` runs every
         // speech recognizer on the last few things said and logs speed and text side by side.
         if (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {

@@ -218,9 +218,38 @@ class VoiceLoop(
         return true
     }
 
+    /** Command mode began: a session stays open, listening, even when it began from a typed request. */
+    fun startControl() {
+        commandAtNs = System.nanoTime()
+        if (!sessionOpen) start(quiet = true)
+    }
+
+    /**
+     * Command mode: when the owner last asked for something or Sago last answered. Its quiet timeout runs
+     * from here, not from the latest sound: in a noisy room someone else's talk, turned away by "only my
+     * voice", restarted listening every few seconds and kept the mic open for good.
+     */
+    @Volatile private var commandAtNs = 0L
+
+    /** Command mode ended: stop listening now; a reply being spoken finishes first. */
+    fun stopControl() {
+        if (sessionOpen && _state.value == VoiceState.LISTENING) endSession()
+    }
+
+    /** Command mode: once the reply is spoken, listen again rather than end (set off the voice thread). */
+    @Volatile private var listenAgain = false
+
+    /** The reply is over: in command mode, listen for the next thing to do; otherwise the session ends. */
+    private fun replyDone() {
+        commandAtNs = System.nanoTime()
+        if (ControlMode.active.value && sessionOpen) listenAgain = true else endSession()
+    }
+
     private fun endSession() {
         if (!sessionOpen) return
+        ControlMode.exit("the voice session ended")
         sessionOpen = false
+        listenAgain = false
         mic?.stop()
         mic = null
         out?.stop()
@@ -254,6 +283,10 @@ class VoiceLoop(
                 val p = speech.vad.probability(frame)
                 preRoll.addLast(frame)
                 if (preRoll.size > PRE_ROLL_FRAMES) preRoll.removeFirst()
+                if (listenAgain) {
+                    listenAgain = false
+                    if (_state.value != VoiceState.LISTENING) beginListening(preRoll = emptyList())
+                }
                 when (_state.value) {
                     VoiceState.LISTENING -> listen(frame, p, db)
                     VoiceState.THINKING, VoiceState.SPEAKING -> watchForBargeIn(frame, p, db)
@@ -316,7 +349,14 @@ class VoiceLoop(
         if (heardSpeech) silenceMs = if (p < 0.35f || !near) silenceMs + FRAME_MS else 0
         val elapsedMs = (System.nanoTime() - listenStartNs) / 1_000_000
         when {
-            endRequested || (heardSpeech && silenceMs >= endSilenceMs()) || elapsedMs > MAX_UTTERANCE_MS -> finishUtterance()
+            endRequested || (heardSpeech && silenceMs >= endSilenceMs()) || (heardSpeech && elapsedMs > MAX_UTTERANCE_MS) -> finishUtterance()
+            // Command mode waits longer for the next thing to do, then ends rather than keep the mic open.
+            // Timed from command mode's start too: entered over an open session, the voice thread can get here
+            // before startControl() has run, and on the phone it ended at once, "quiet for 30 s".
+            ControlMode.active.value -> if (!heardSpeech && System.nanoTime() - maxOf(commandAtNs, ControlMode.sinceNs) > ControlMode.IDLE_MS * 1_000_000) {
+                ControlMode.exit("quiet for ${ControlMode.IDLE_MS / 1000} s")
+                endSession()
+            }
             !heardSpeech && elapsedMs > (if (quiet) WAKE_NO_SPEECH_MS else NO_SPEECH_MS) -> {
                 if (!quiet) _events.tryEmit(VoiceEvent.NotHeard)
                 endSession()
@@ -376,7 +416,8 @@ class VoiceLoop(
         // half second, scored 0.48 to 0.52 and were ignored.
         val owners = if (ownerVerified) null else voiceId.ownersPart(lastUtterance, lastSpeech)
         if (owners != null && owners.isEmpty()) {
-            if (++othersHeard >= MAX_OTHERS) {
+            // In command mode someone else talking doesn't end it: the owner is still there, giving orders.
+            if (++othersHeard >= MAX_OTHERS && !ControlMode.active.value) {
                 Log.i(TAG, "Heard \"$moonshine\" in someone else's voice; ending the turn")
                 endSession()
                 return
@@ -395,6 +436,10 @@ class VoiceLoop(
         )
         heardMs = (System.nanoTime() - speechEndNs) / 1e6
         if (heardText.isBlank()) {
+            if (ControlMode.active.value) {
+                beginListening(preRoll = emptyList())
+                return
+            }
             _events.tryEmit(VoiceEvent.NotHeard)
             endSession()
             return
@@ -407,8 +452,9 @@ class VoiceLoop(
             beginListening(preRoll = emptyList())
             return
         }
-        // "Stop", "never mind", "thanks": nothing for the model to answer.
-        if (Interjections.dismisses(text)) {
+        // "Stop", "never mind", "thanks": nothing for the model to answer. In command mode they end it, with a
+        // word from Sago, so they go on as a command.
+        if (!ControlMode.active.value && Interjections.dismisses(text)) {
             Log.i(TAG, "Heard \"$text\": nothing to answer; done")
             endSession()
             return
@@ -420,6 +466,7 @@ class VoiceLoop(
         }
         _partial.value = ""
         _state.value = VoiceState.THINKING
+        commandAtNs = System.nanoTime()
         val level = if (speechFrames >= MIN_LEVEL_FRAMES) speechDbSum / speechFrames else null
         // Up quickly, down slowly: one question from a distance shouldn't open the gate to the room.
         level?.let { l -> userDb = if (userDb.isNaN()) l else if (l > userDb) (userDb + l) / 2 else userDb * 0.85 + l * 0.15 }
@@ -442,7 +489,7 @@ class VoiceLoop(
                 Log.i(TAG, "Voice turn: heard %.0f ms, first text to speak %s ms, first audio %.0f ms after speech end; speech %s dBFS"
                     .format(heard ?: 0.0, firstTextMs?.let { "%.0f".format(it) } ?: "-", spoken, level?.let { "%.0f".format(it) } ?: "-"))
             },
-            onFinished = { endSession() },
+            onFinished = { replyDone() },
         )
         out = speaker
         val chunker = SpeechChunker(firstWords = speech.firstWords) {
@@ -468,7 +515,7 @@ class VoiceLoop(
                 onComplete = { ok ->
                     if (ok) chunker.finish()
                     speaker.endOfText()
-                    if (!ok && speaker === out && _state.value == VoiceState.THINKING) endSession()
+                    if (!ok && speaker === out && _state.value == VoiceState.THINKING) replyDone()
                 },
             ),
         )

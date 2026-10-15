@@ -72,6 +72,42 @@ fun Grille(state: FieldState, modifier: Modifier = Modifier, level: (() -> Float
     }
 }
 
+private const val BADGE_RINGS = 3
+private val BADGE_PITCH = 6.dp
+private val BADGE_HOLE = 1.5.dp
+private val BADGE_GROW = 1.1.dp
+
+/** The badge's holes: a centre and three rings, about 5.4 dp apart along each ring. */
+private val BADGE_HOLES: List<Hole> = buildList {
+    for (k in 0..BADGE_RINGS) {
+        val n = if (k == 0) 1 else (2 * PI * k * 6 / 5.4).roundToInt()
+        for (i in 0 until n) {
+            val a = (i.toFloat() / n) * 2 * PI.toFloat() - PI.toFloat() / 2
+            val clockwise = ((a + PI.toFloat() / 2) + 2 * PI.toFloat()) % (2 * PI.toFloat())
+            add(Hole(k, clockwise, cos(a) * k, sin(a) * k))
+        }
+    }
+}
+
+/**
+ * The grille in miniature, for command mode's puck: three rings that light as the full grille's do
+ * (each stands for three of its nine).
+ */
+@Composable
+fun GrilleBadge(state: FieldState, modifier: Modifier = Modifier, level: (() -> Float)? = null) {
+    val colors = SagoTheme.colors
+    val time = rememberFieldClock(state)
+    Canvas(modifier.size(BADGE_PITCH * (BADGE_RINGS * 2) + 8.dp)) {
+        val pitchPx = BADGE_PITCH.toPx()
+        val t = time()
+        for (h in BADGE_HOLES) {
+            val v = intensity(state, h.ring * RINGS / BADGE_RINGS, h.angle, t, level).coerceIn(0f, 1f)
+            val color = if (v > 0.04f) lerp(colors.hole, colors.holeLit, 0.35f + 0.65f * v) else colors.hole
+            drawCircle(color, radius = BADGE_HOLE.toPx() + v * BADGE_GROW.toPx(), center = center + Offset(h.x * pitchPx, h.y * pitchPx))
+        }
+    }
+}
+
 /** The grille folded into one row of dots, for when the transcript or keyboard needs the room. */
 @Composable
 fun GrilleBand(state: FieldState, modifier: Modifier = Modifier, level: (() -> Float)? = null) {

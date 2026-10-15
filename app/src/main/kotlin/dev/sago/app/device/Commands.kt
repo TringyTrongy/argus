@@ -49,6 +49,8 @@ sealed interface Command {
     /** "Turn on Bluetooth": Android lets no app switch these itself, so Sago flips the switch on their settings page. */
     data class Toggle(val radio: Radio, val on: Boolean) : Command
     data object Battery : Command
+    /** Command mode on or off ([dev.sago.app.voice.ControlMode]). */
+    data class Control(val on: Boolean) : Command
 }
 
 enum class Radio(val spoken: String) { WIFI("Wi-Fi"), BLUETOOTH("Bluetooth"), AIRPLANE("airplane mode") }
@@ -289,23 +291,35 @@ object Commands {
         return s.replace(LEAD, "").replace(TAIL, "").trim()
     }
 
+    /** "Start command mode", "control mode". */
+    private val CONTROL_ON = Regex("""^(?:(?:start|enter|turn on|open|go into|go to|switch to|begin)\s+(?:the )?)?(?:command|control) mode(?: on)?$""", I)
+    private val CONTROL_OFF = Regex("""^(?:(?:exit|stop|leave|end|close|quit|turn off|cancel|get out of)\s+(?:the )?(?:command|control) mode|(?:command|control) mode off)$""", I)
+    /** In command mode, ways to say it's over. */
+    private val DONE = Regex("""^(?:exit|quit|done|i'm done|i am done|we're done|all done|that's all|that's it|that'll be all|stop|stop it|stop listening|enough|thanks|thank you|bye|goodbye|cancel|never ?mind)$""", I)
+
     /**
      * What to do, or null for a question. [sure]: a thing to do for certain (the model's rewrite of a
-     * keyword request), so a bare "find cats" is a search too.
+     * keyword request), so a bare "find cats" is a search too. [commandMode]: said in command mode, so
+     * taken as if said with the keyword; a question there is still answered.
      */
-    fun parse(question: String, sure: Boolean = false): Command? {
+    fun parse(question: String, sure: Boolean = false, commandMode: Boolean = false): Command? {
         val tidy = question.replace('’', '\'').replace(FILLER, "")
         val said = core(question)
         val keyword = KEYWORD_LEAD.find(said)
-        if (keyword == null && QUESTION_TAIL.containsMatchIn(tidy)) return null
+        val asCommand = keyword != null || commandMode
+        if (!asCommand && QUESTION_TAIL.containsMatchIn(tidy)) return null
         val q = if (keyword != null) core(said.substring(keyword.range.last + 1)) else said
-        if (q.isEmpty()) return if (keyword != null) Command.Unclear("") else null
-        if (q.split(' ').size > MAX_WORDS) return keyword?.let { Command.Unclear(q) }
-        val firm = sure || keyword != null
-        val steps = steps(q, sure = firm || CONTINUES.containsMatchIn(tidy), firm = firm) ?: return keyword?.let { Command.Unclear(q) }
+        // The keyword alone turns command mode on, and said again in it, off.
+        if (q.isEmpty()) return if (keyword != null) Command.Control(on = !commandMode) else null
+        if (CONTROL_ON.matches(q)) return Command.Control(true)
+        if (CONTROL_OFF.matches(q) || (commandMode && DONE.matches(q))) return Command.Control(false)
+        if (commandMode && keyword == null && (ASKS.containsMatchIn(q) || QUESTION_TAIL.containsMatchIn(tidy))) return null
+        if (q.split(' ').size > MAX_WORDS) return if (asCommand) Command.Unclear(q) else null
+        val firm = sure || asCommand
+        val steps = steps(q, sure = firm || CONTINUES.containsMatchIn(tidy), firm = firm) ?: return if (asCommand) Command.Unclear(q) else null
         // After the keyword, a sentence the rules couldn't split is the model's to read ("open YouTube and
         // like the first video" would otherwise look for an app called "YouTube and like the first video").
-        if (keyword != null && steps.size == 1 && runsOn(steps[0])) return Command.Unclear(q)
+        if (asCommand && steps.size == 1 && runsOn(steps[0])) return Command.Unclear(q)
         return merged(steps, firm = firm)
     }
 

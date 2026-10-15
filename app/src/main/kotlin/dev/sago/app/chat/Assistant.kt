@@ -21,6 +21,7 @@ import dev.sago.core.llm.ToolSpec
 import dev.sago.app.net.FreshnessRouter
 import dev.sago.app.net.Route
 import dev.sago.app.net.SearchService
+import dev.sago.app.voice.ControlMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -133,7 +134,15 @@ class Assistant(
             val pieces = StringBuilder()
             var ok = false
             try {
-                val command = if (image == null) dev.sago.app.device.Commands.parse(text) else null
+                val commandMode = ControlMode.active.value
+                val command = if (image == null) dev.sago.app.device.Commands.parse(text, commandMode = commandMode) else null
+                // "Command, search for lofi songs": the keyword starts command mode, so what comes next needs no "Hey Sago".
+                if (!commandMode && command != null && command !is dev.sago.app.device.Command.Control &&
+                    dev.sago.app.device.Commands.keyworded(text) && dev.sago.app.device.ScreenControl.on
+                ) {
+                    ControlMode.enter()
+                    actions.stepAside()
+                }
                 // "What's on my screen?": look at it now, through screen control or the overlay's capture.
                 val screen = screen ?: if (command == null && image == null && dev.sago.app.device.Commands.aboutScreen(text)) lookAtScreen() else null
                 val imageFile = image?.let { importImage(it) } ?: screen?.screenshot?.let { saveImage(it) }

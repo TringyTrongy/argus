@@ -17,7 +17,7 @@ object Capabilities {
         val screen = if (screenControl) "read your screen and tap, type or scroll there, " else ""
         return "I answer questions, and look up fresh things like weather, news and prices. " +
             "On your phone I can open apps and search in them, ${screen}play videos, set timers, alarms and reminders, and switch the flashlight, volume, Wi-Fi and Bluetooth. " +
-            "Start with \"${Commands.KEYWORD}\" when you want something done on the phone rather than answered." +
+            "Say \"${Commands.KEYWORD}\" for command mode: I keep listening without \"Hey Sago\" and do what you say on the phone until you say done." +
             if (screenControl) "" else " Turn on screen control in my settings and I can tap and scroll for you too."
     }
 }

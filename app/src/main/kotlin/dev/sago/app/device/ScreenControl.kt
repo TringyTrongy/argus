@@ -12,7 +12,17 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import android.view.accessibility.AccessibilityWindowInfo
+import dev.sago.app.graph
+import dev.sago.app.ui.CommandBubbleWindow
+import dev.sago.app.voice.ControlMode
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
@@ -22,16 +32,38 @@ import kotlin.coroutines.resume
  * turns it on itself. It listens to no events: it reads the screen only during a turn that asks.
  */
 class SagoAccessibilityService : AccessibilityService() {
+    private var scope: CoroutineScope? = null
+    /** Command mode's bubble, drawn as this service's overlay: no other permission needed. */
+    var bubble: CommandBubbleWindow? = null
+        private set
+
     override fun onServiceConnected() {
         instance = this
         connected.value = true
         Log.i("Sago", "Screen control is on")
+        val graph = applicationContext.graph
+        val window = CommandBubbleWindow(this, graph) {
+            ControlMode.exit("the bubble was tapped")
+            graph.voice.cancel()
+        }
+        bubble = window
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Main).also { s ->
+            s.launch { ControlMode.active.collect { on -> if (on) window.show() else window.hide() } }
+        }
+    }
+
+    private fun closeBubble() {
+        scope?.cancel()
+        scope = null
+        bubble?.hide()
+        bubble = null
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
     override fun onInterrupt() = Unit
 
     override fun onUnbind(intent: Intent?): Boolean {
+        closeBubble()
         instance = null
         connected.value = false
         Log.i("Sago", "Screen control is off")
@@ -39,6 +71,7 @@ class SagoAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        closeBubble()
         instance = null
         connected.value = false
         super.onDestroy()
@@ -216,6 +249,17 @@ object ScreenControl {
     private suspend fun gesture(path: Path, ms: Long): Boolean {
         val service = SagoAccessibilityService.instance ?: return false
         val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, ms)).build()
+        // Sago's own touch goes through command mode's bubble to the app beneath.
+        val bubble = service.bubble?.takeIf { it.showing }
+        bubble?.let { withContext(Dispatchers.Main) { it.touchable(false) } }
+        try {
+            return dispatch(service, g, ms)
+        } finally {
+            bubble?.let { withContext(Dispatchers.Main + NonCancellable) { it.touchable(true) } }
+        }
+    }
+
+    private suspend fun dispatch(service: AccessibilityService, g: GestureDescription, ms: Long): Boolean {
         return withTimeoutOrNull(ms + 2000) {
             suspendCancellableCoroutine { cont ->
                 val sent = service.dispatchGesture(

@@ -56,6 +56,7 @@ class CommandsCorpusTest {
             is Command.Steps -> c.steps.joinToString(", ", "steps[", "]") { describe(it) }
             is Command.Unclear -> "unclear(${c.text})"
             is Command.Show -> "show(${c.what})"
+            is Command.Control -> "control(${if (c.on) "on" else "off"})"
             is Command.Timer -> "timer(${c.seconds}${c.label?.let { "; $it" }.orEmpty()})"
             is Command.Alarm -> "alarm(${c.time.hour}:${"%02d".format(c.time.minute)}${c.label?.let { "; $it" }.orEmpty()})"
             is Command.Torch -> "torch(${if (c.on) "on" else "off"})"

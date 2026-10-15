@@ -103,6 +103,22 @@ class CommandsTest {
         assertNull(Commands.parse("Call me back later, ok?")?.takeIf { it is Command.Cannot })
     }
 
+    @Test fun commandMode() {
+        assertEquals(Command.Control(true), Commands.parse("Hey Sago, command."))
+        assertEquals(Command.Control(true), Commands.parse("Command mode"))
+        assertEquals(Command.Control(true), Commands.parse("Start command mode"))
+        // In it: the keyword again, or "done", ends it; everything else is something to do.
+        assertEquals(Command.Control(false), Commands.parse("Command.", commandMode = true))
+        assertEquals(Command.Control(false), Commands.parse("Done.", commandMode = true))
+        assertEquals(Command.Control(false), Commands.parse("Exit command mode", commandMode = true))
+        assertEquals(Command.SearchHere("lofi songs", sure = true), Commands.parse("find lofi songs", commandMode = true))
+        assertEquals(Command.Unclear("like this video"), Commands.parse("like this video", commandMode = true))
+        // A question in command mode is still answered.
+        assertNull(Commands.parse("What's the weather tomorrow?", commandMode = true))
+        // Outside it, "done" and "stop" are not commands.
+        assertNull(Commands.parse("Done."))
+    }
+
     @Test fun knowsQuestionsAboutTheScreen() {
         for (q in listOf("What's on my screen?", "Explain what I'm looking at", "What do you see?", "Describe this page", "What does this say?", "What is this?")) {
             assertTrue(q, Commands.aboutScreen(q))

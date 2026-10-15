@@ -83,6 +83,11 @@
     <string name="overlay_sees_screen">sees your screen</string>
     <string name="overlay_open_for_mic">Open Sago once to allow the microphone</string>
     <string name="cd_open_app">Open in Sago</string>
+
+    <!-- Command mode's bubble -->
+    <string name="command_mode_mark">command mode</string>
+    <string name="cd_leave_command_mode">Leave command mode</string>
+    <string name="cd_command_mode_state">Command mode, %1$s</string>
     <string name="assist_label">Sago</string>
     <string name="a11y_label">Sago screen control</string>
     <string name="a11y_summary">Lets Sago tap, scroll and type when you ask</string>

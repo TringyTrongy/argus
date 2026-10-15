@@ -15,6 +15,7 @@ import dev.sago.app.device.Radio
 import dev.sago.app.device.Screen
 import dev.sago.app.device.ScreenControl
 import dev.sago.app.device.Spoken
+import dev.sago.app.voice.ControlMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -54,6 +55,7 @@ class Actions(
             is Command.Steps -> steps(command.steps, said)
             is Command.Unclear -> unclear(command.text, said)
             is Command.Show -> show(command, said)
+            is Command.Control -> control(command.on)
             is Command.Tap -> tap(command.target, said, if (command.play) "Playing" else "Tapped") ?: "I couldn't find ${command.target} on the screen."
             is Command.Play -> play(command)
             // A reminder is an alarm at that minute, not a timer: the OnePlus clock shows a timer's label as
@@ -256,19 +258,46 @@ class Actions(
         }
     }
 
+    /** Command mode on, with the overlay out of the way for the bubble, or off. */
+    private fun control(on: Boolean): String {
+        if (!on) {
+            ControlMode.exit("asked")
+            return "Leaving command mode."
+        }
+        if (!ScreenControl.on) return needControl()
+        ControlMode.enter()
+        stepAside()
+        return "Command mode. Tell me what to do, and say done when you're finished."
+    }
+
+    /** The overlay gives way to command mode's bubble. */
+    fun stepAside() {
+        _leave.tryEmit(Unit)
+    }
+
     /**
      * "Show me my subscriptions": a settings page or app by that name, else the thing on screen by that
      * name (YouTube's Subscriptions tab), else a search for it in the app on screen.
      */
     private suspend fun show(c: Command.Show, said: String): String? {
-        if (apps.settingsPage(c.what) != null || withContext(Dispatchers.IO) { apps.find(c.what) } != null) return open(Command.Open(c.what, strict = true), said)
-        if (ScreenControl.on) readScreen()?.let { screen ->
-            Match.best(c.what, screen.elements.filter { it.clickable }, threshold = SHOW_MATCH) { it.label }?.let { e ->
-                leaveScreen(wait = true)
-                val name = spoken(e.label)
-                return if (ScreenControl.tap(e)) "Here's $name." else "I couldn't tap $name."
-            }
+        // "The home tab", "the settings page": a place in the app on screen, never an app ("the home tab" opened
+        // Google Home on the phone). Otherwise the thing on screen by that very name comes first, then an app.
+        val inApp = PLACE_IN_APP.containsMatchIn(c.what)
+        val screen = if (ScreenControl.on) readScreen() else null
+        val named = screen?.elements.orEmpty().filter { it.clickable }.map { it to Match.score(c.what, it.label) }.filter { it.second >= SHOW_MATCH }
+        val top = named.maxOfOrNull { it.second }
+        // YouTube has "Shorts" twice, a filter chip at the top and the tab at the bottom: "the Shorts tab" is
+        // the tab bar's, the lowest one.
+        val tied = named.filter { it.second == top }.map { it.first }
+        val pick = if (inApp) tied.maxByOrNull { it.node.bottom } else tied.minByOrNull { it.label.length }
+        suspend fun tapIt(e: Element): String {
+            leaveScreen(wait = true)
+            val name = spoken(e.label)
+            return if (ScreenControl.tap(e)) "Here's $name." else "I couldn't tap $name."
         }
+        if (pick != null && (inApp || top!! >= SHOW_EXACT)) return tapIt(pick)
+        if (!inApp && (apps.settingsPage(c.what) != null || withContext(Dispatchers.IO) { apps.find(c.what) } != null)) return open(Command.Open(c.what, strict = true), said)
+        if (pick != null) return tapIt(pick)
         return searchHere(Command.SearchHere(c.what, sure = true))
     }
 
@@ -528,6 +557,10 @@ class Actions(
         const val MAX_REWRITTEN_STEPS = 4
         /** "Show me X" taps a thing on screen only when its name is close to X; else it searches for X. */
         const val SHOW_MATCH = 80
+        /** A name on screen this close to what was said beats an app of the same name. */
+        const val SHOW_EXACT = 92
+        /** A part of the app on screen, not an app. */
+        val PLACE_IN_APP = Regex("""\b(tabs?|page|section|screen|menu)\b""", RegexOption.IGNORE_CASE)
         /** Taps that buy, send or delete: the model may suggest them only when the user said the word. */
         val RISKY = Regex("""\b(buy|pay|purchase|order|checkout|send|post|publish|delete|remove|uninstall|confirm|transfer|unsubscribe|block|report|sign out|log out)\b""", RegexOption.IGNORE_CASE)
         val SEPARATORS = Regex("[·•|–—]")
