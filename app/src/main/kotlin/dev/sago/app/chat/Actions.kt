@@ -471,7 +471,9 @@ class Actions(
      * on the phone): so the overlay goes first, when it is up ([leave]).
      */
     /** A label as it is said: "Sponsored · 1 of 2 · 0:04" is "Sponsored", not "Sponsored times 1 of 2". */
-    private fun spoken(label: String): String = label.replace(SEPARATORS, ", ").replace(UNSPOKEN, "").replace(Regex(" {2,}"), " ").substringBefore(',').trim().take(SPOKEN_LABEL_CHARS)
+    private fun spoken(label: String): String = label.replace(SEPARATORS, ", ").replace(UNSPOKEN, "").replace(Regex(" {2,}"), " ")
+        // "Subscriptions: New content is available" is "Subscriptions".
+        .substringBefore(',').substringBefore(':').trim().take(SPOKEN_LABEL_CHARS)
 
     private suspend fun readScreen(leave: Boolean = true): Screen? {
         val now = withContext(Dispatchers.Default) { ScreenControl.read(context.packageName) }

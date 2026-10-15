@@ -121,7 +121,8 @@ class Screen(val app: String, val pkg: String, val windowId: Int, val elements: 
                 minOf(o.bottom, part.bottom) - maxOf(o.top, part.top) > (part.bottom - part.top) / 2
         }
 
-        private const val MAX_ELEMENTS = 150
+        /** YouTube's Subscriptions feed held more than 150 before the tab bar at the bottom ("go to the Shorts tab"). */
+        private const val MAX_ELEMENTS = 400
         private const val LABEL_CHARS = 100
 
         /**
