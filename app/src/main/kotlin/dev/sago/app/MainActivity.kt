@@ -38,6 +38,7 @@ class MainActivity : ComponentActivity() {
         // The service holds the warm model; starting it also starts the load.
         SagoService.start(this)
         if (savedInstanceState == null) shared = sharedInput(intent)
+        askForCamera(intent)
 
         setContent {
             SagoTheme {
@@ -70,6 +71,20 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         sharedInput(intent)?.let { shared = it }
+        askForCamera(intent)
+    }
+
+    /** Sago was opened to get the camera ("what's in front of me?" without it): ask, once per request. */
+    private fun askForCamera(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_ASK_CAMERA, false) != true) return
+        intent.removeExtra(EXTRA_ASK_CAMERA)
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.CAMERA), 1)
+        }
+    }
+
+    companion object {
+        const val EXTRA_ASK_CAMERA = "dev.sago.app.ASK_CAMERA"
     }
 
     private fun sharedInput(intent: Intent?): SharedInput? {

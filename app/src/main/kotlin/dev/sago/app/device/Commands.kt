@@ -522,9 +522,27 @@ object Commands {
 
     /** Says "screen" outright, or can only mean it. */
     private val NAMES_SCREEN = Regex(
-        """\b(my|this) (screen|display)\b|\bon (the )?screen\b|\bwhat (am i|i['’]?m|i am) (looking at|seeing|reading)\b|\bwhat do you see\b|\bwhat can you see\b|\bwhat('s| is) in front of me\b""",
+        """\b(my|this|the) (screen|display|phone screen)\b|\bon (the )?screen\b|\bwhat (am i|i['’]?m|i am) (looking at|seeing|reading)\b|\bwhat do you see\b|\bwhat can you see\b""",
         I,
     )
+    /**
+     * The world through the camera, not the screen: "what's in front of me", "what am I holding",
+     * "describe my surroundings", "read this label". A bare "what am I looking at" stays the screen
+     * (the user's choice); saying "screen" always means the screen.
+     */
+    private val NAMES_SURROUNDINGS = Regex(
+        """\b(in front of me|around me|my surroundings|the surroundings|where i am|this room|this place|through the camera|with the camera|using the camera|use the camera|with your camera|camera view|on the camera|in the camera|what (am i|i['’]?m|i am) holding|in my hands?|look around|take a look around|point(ing)? (the|my) (phone|camera))\b""" +
+            """|\b(read|what does) (this|the|that) (label|sign|letter|paper|document|menu|packet|package|bottle|box|board|note|poster|book|page of the book|card|ticket|receipt|bill|screen of the tv|tv)\b""" +
+            """|\bwhat('s| is) (this|that) (thing|object|item|bottle|box|packet|medicine|plant|food|dish|animal|bird|device|gadget)\b""" +
+            """|\blook at (this|that) (thing|object|item|bottle|box|packet|label|medicine|plant|food|dish|animal|device)\b""",
+        I,
+    )
+
+    /** "What's in front of me?": a question for the camera. Never one that names the screen. */
+    fun aboutSurroundings(question: String): Boolean =
+        NAMES_SURROUNDINGS.containsMatchIn(question) && !NAMES_SCREEN.containsMatchIn(question) && !SCREEN_WORDS.containsMatchIn(question)
+
+    private val SCREEN_WORDS = Regex("""\b(screen|app|page|website|tab|notification|message|email|chat)\b""", I)
     /** Points at something without saying where: the screen if Sago can see it, else an ordinary question. */
     private val POINTS = Regex(
         """\b(this|the current) (app|page|message|error|notification|email|post|article|chat)\b|\bread (this|it|that) (out|to me)\b|\bwhat does (this|it) say\b|\bwhat does this mean\b|\bwhat('s| is) (this|that)\s*[?.]*$""",

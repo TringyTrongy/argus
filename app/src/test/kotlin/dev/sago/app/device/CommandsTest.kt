@@ -119,6 +119,20 @@ class CommandsTest {
         assertNull(Commands.parse("Done."))
     }
 
+    @Test fun knowsQuestionsForTheCamera() {
+        for (q in listOf(
+            "What's in front of me?", "Describe my surroundings", "What am I holding?", "Hey Sago, what is this thing in my hand?",
+            "Read this label for me", "Look around and tell me what you see", "What's around me?", "Use the camera and tell me what this is",
+            "What is this bottle?", "Describe this room",
+        )) assertTrue(q, Commands.aboutSurroundings(q))
+        // The screen, by the user's choice for the bare question, and whenever the screen is named.
+        for (q in listOf(
+            "What am I looking at?", "What's on my screen?", "What do you see?", "What is this?", "What's in front of me on the screen?",
+            "Read this message", "What's the room temperature?", "Read this page",
+        )) assertFalse(q, Commands.aboutSurroundings(q))
+        assertTrue(Commands.aboutScreen("What am I looking at?"))
+    }
+
     @Test fun knowsQuestionsAboutTheScreen() {
         for (q in listOf("What's on my screen?", "Explain what I'm looking at", "What do you see?", "Describe this page", "What does this say?", "What is this?")) {
             assertTrue(q, Commands.aboutScreen(q))

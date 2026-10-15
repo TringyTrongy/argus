@@ -101,6 +101,24 @@ class Assistant(
     /** The assist overlay's capture of the app it opened over, while it shows; for questions about the screen. */
     @Volatile var assistScreen: ScreenContext? = null
 
+    /** One still from the back camera, for "what's in front of me". */
+    private val camera = dev.sago.app.device.CameraShot(context)
+
+    /** The latest camera picture and when, for "tell me more" about it. */
+    @Volatile private var lastLook: Pair<Long, File>? = null
+
+    /** Camera permission isn't granted: Sago's own screen asks for it, the one place Android allows that. */
+    private fun askForCamera() {
+        actions.stepAside()
+        runCatching {
+            context.startActivity(
+                android.content.Intent(context, dev.sago.app.MainActivity::class.java)
+                    .putExtra(dev.sago.app.MainActivity.EXTRA_ASK_CAMERA, true)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }.onFailure { Log.w(TAG, "Could not open Sago to ask for the camera", it) }
+    }
+
     /** The latest search's results and when, for "tell me more" a little later. */
     @Volatile private var lastSearch: Pair<Long, List<dev.sago.app.net.SearchResult>>? = null
     /** Pages of the latest search already read: "tell me more" goes on to the next one. */
@@ -143,9 +161,51 @@ class Assistant(
                     ControlMode.enter()
                     actions.stepAside()
                 }
+                // "What's in front of me?": a picture from the back camera, described for someone who can't see it.
+                // "Tell me more" a little after: the same picture again, for what wasn't said yet.
+                val looking = command == null && image == null && screen == null && dev.sago.app.device.Commands.aboutSurroundings(text)
+                val earlierLook = lastLook?.takeIf { System.currentTimeMillis() - it.first < LOOK_FOLLOW_UP_MS }?.second
+                val lookAgain = !looking && command == null && image == null && screen == null && earlierLook != null &&
+                    FOLLOW_UP.containsMatchIn(text) && text.trim().split(' ').size <= FOLLOW_UP_WORDS
+                if (!looking && !lookAgain) lastLook = null
+                var cameraProblem: String? = null
+                val photo = when {
+                    looking -> {
+                        // Said at once: the user holds still while the picture is taken.
+                        hooks?.onFiller?.invoke(LOOKING)
+                        val shot = dev.sago.app.engine.SagoService.withCamera {
+                            val first = camera.take()
+                            // Too dark to see anything (the user may not need the lights on): once more with the torch.
+                            if (first is dev.sago.app.device.CameraShot.Result.Photo && dev.sago.app.device.CameraShot.brightness(first.bitmap) < dev.sago.app.device.CameraShot.DARK) {
+                                val lit = camera.take(torch = true)
+                                if (lit is dev.sago.app.device.CameraShot.Result.Photo) first.bitmap.recycle().let { lit } else first
+                            } else first
+                        }
+                        when (shot) {
+                            is dev.sago.app.device.CameraShot.Result.Photo -> saveImage(shot.bitmap).also {
+                                shot.bitmap.recycle()
+                                lastLook = System.currentTimeMillis() to it
+                                // "Tell me more" is about this picture now, not an earlier web search.
+                                lastSearch = null
+                            }
+                            dev.sago.app.device.CameraShot.Result.NoPermission -> {
+                                askForCamera()
+                                cameraProblem = "I need the camera for that. I've opened Sago so you can allow it; then ask me again."
+                                null
+                            }
+                            is dev.sago.app.device.CameraShot.Result.Failed -> {
+                                Log.w(TAG, "Camera: ${shot.why}")
+                                cameraProblem = "I couldn't use the camera just now: ${shot.why}."
+                                null
+                            }
+                        }
+                    }
+                    lookAgain -> earlierLook
+                    else -> null
+                }
                 // "What's on my screen?": look at it now, through screen control or the overlay's capture.
-                val screen = screen ?: if (command == null && image == null && dev.sago.app.device.Commands.aboutScreen(text)) lookAtScreen() else null
-                val imageFile = image?.let { importImage(it) } ?: screen?.screenshot?.let { saveImage(it) }
+                val screen = screen ?: if (!looking && !lookAgain && command == null && image == null && dev.sago.app.device.Commands.aboutScreen(text)) lookAtScreen() else null
+                val imageFile = image?.let { importImage(it) } ?: photo ?: screen?.screenshot?.let { saveImage(it) }
                 val screenText = screen?.text?.takeIf { it.isNotBlank() }
                 val prior = store.current.value
                 val asked = Turn(speaker = Speaker.USER, text = text.trim(), imagePath = imageFile?.absolutePath, screenText = screenText)
@@ -155,7 +215,7 @@ class Assistant(
                 hooks?.onReplyCreated?.invoke(reply.id)
                 // Things to do rather than questions ("open YouTube", "tap Subscribe"): no model needed,
                 // except to pick among things on screen, so this comes before waiting for one.
-                val done = command?.let { actions.run(it, text.trim()) }
+                val done = cameraProblem ?: command?.let { actions.run(it, text.trim()) }
                     // Said with the keyword: a thing to do on the phone, never one for the model to answer.
                     ?: (if (dev.sago.app.device.Commands.keyworded(text)) "I couldn't do that on the phone." else null)
                     ?: if (image == null && screen == null) Clock.answer(text) ?: Capabilities.answer(text, dev.sago.app.device.ScreenControl.on) else null
@@ -245,12 +305,14 @@ class Assistant(
                     // M1 bench at a third of the latency). A photo, or a screen that exposes little text (Chrome's
                     // feed gave 103 characters of button labels on the phone), has only the image to go on.
                     val textCarries = (screenText?.length ?: 0) >= RICH_SCREEN_TEXT_CHARS
-                    imageFile?.let { add(Part.ImageFile(it, visualBudget = if (textCarries) 70 else 280)) }
+                    // A photo of the world has no text to lean on: the most the model can take in.
+                    imageFile?.let { add(Part.ImageFile(it, visualBudget = if (textCarries && photo == null) 70 else 280)) }
                     val body = when {
+                        looking -> "$LOOK_PROMPT\nQuestion: $question"
+                        lookAgain -> "$LOOK_MORE_PROMPT\nQuestion: $question"
                         // Up to four sentences got a 25-second list of every app on the home screen.
                         screenText != null && screen?.asked == true ->
-                            "The user is asking about what is on their phone's screen (screenshot attached). What is on it, top to bottom:\n$screenText\n\n" +
-                                "Answer in two or three short spoken sentences: first which app or screen it is, then the main thing on it. Don't list everything, and don't read out the list numbers.\nQuestion: $question"
+                            "The user is asking about what is on their phone's screen (screenshot attached). What is on it, top to bottom:\n$screenText\n\n$SCREEN_PROMPT\nQuestion: $question"
                         screenText != null ->
                             "The user opened you over this screen (screenshot attached). Use it only if the question is about it.\n" +
                                 "Text on the screen:\n$screenText\n\nQuestion: $question"
@@ -672,6 +734,32 @@ class Assistant(
     private companion object {
         const val TAG = "Sago"
         const val CHECKING = "Checking the web."
+        const val LOOKING = "Taking a look."
+        /** "Tell me more" this soon after a camera picture is about that picture. */
+        const val LOOK_FOLLOW_UP_MS = 5 * 60 * 1000L
+        /**
+         * For someone who can't see the scene: what is there, with colour, material and place, not a category
+         * ("a workplace environment" was the user's example of what not to say). Shaped by Be My Eyes, Seeing AI
+         * and the DIAGRAM and Cooper Hewitt guidelines: problems with the picture first, then hazards, then the
+         * place, then things nearest first. No example objects: small models copy them into the answer.
+         */
+        const val LOOK_PROMPT = "You are describing what a phone camera sees to a blind person, spoken aloud, in five or six plain sentences. " +
+            "No lists, and never start with \"this image shows\". If the picture is dark, blurry or blocked, say so first and what to try. " +
+            "Then one sentence on where this is and the main thing in view. Then name the important things one by one, nearest first, " +
+            "each with its colour, material, size and state, and where it is: left, middle or right, near or far, or on, beside or behind something else. " +
+            "Name the things themselves, never just the kind of place. Describe people by their clothes and what they are doing only. " +
+            "Read large text exactly. When you name something that could trip or hurt them, such as a step, a wet floor, glass, something hot or a moving vehicle, warn them. " +
+            "Say only what you clearly see; if you can't tell, say so. Never say a path is clear or safe. " +
+            "If they asked about something specific, answer that first."
+        const val LOOK_MORE_PROMPT = "The same picture again; the person is blind and wants more detail. Don't repeat what you already said. " +
+            "In about five plain spoken sentences with no lists, add the next layer: the other things with their colour, material, size and position; " +
+            "the background and surfaces such as the floor, walls and table; any text you can read clearly, quoted exactly, and which text is too small or blurred to read; " +
+            "then the light and anything at the edges. Use the same words for position as before. If a detail is uncertain, say it looks like, or that you can't tell."
+        /** Up to four sentences got a 25-second list of every app on the home screen; groups keep it short and concrete. */
+        const val SCREEN_PROMPT = "Describe it so someone who can't see it could picture it, in three to five short spoken sentences: " +
+            "first which app or screen it is, then the main content in concrete terms (a video's title and channel, a message's sender and what it says, " +
+            "a product's name and price, and short values such as the time or the temperature), then the main things to tap. Group alike things rather than listing them (\"a grid of app icons, including YouTube and WhatsApp\"), " +
+            "and don't read out the list numbers."
         const val CHAT_MAX_AGE_MS = 60 * 60 * 1000L
         /** Below this much screen text, the screenshot carries the content and gets the full image budget. */
         const val RICH_SCREEN_TEXT_CHARS = 300
