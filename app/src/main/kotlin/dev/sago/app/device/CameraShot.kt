@@ -211,26 +211,6 @@ class CameraShot(private val context: Context) {
         }
     }
 
-    /** The JPEG, turned upright if the camera only noted the turn in its EXIF, and no bigger than needed. */
-    private fun decode(bytes: ByteArray): Bitmap? {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        var sample = 1
-        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= DECODE_EDGE) sample *= 2
-        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
-        val degrees = runCatching {
-            when (ExifInterface(bytes.inputStream()).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
-                ExifInterface.ORIENTATION_ROTATE_90 -> 90
-                ExifInterface.ORIENTATION_ROTATE_180 -> 180
-                ExifInterface.ORIENTATION_ROTATE_270 -> 270
-                else -> 0
-            }
-        }.getOrDefault(0)
-        if (degrees == 0) return bitmap
-        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, Matrix().apply { postRotate(degrees.toFloat()) }, true)
-            .also { if (it !== bitmap) bitmap.recycle() }
-    }
-
     /** The size closest to [width] wide, preferring 4:3, the sensor's own shape. */
     private fun pick(sizes: Array<Size>?, width: Int): Size? {
         val all = sizes?.toList().orEmpty().ifEmpty { return null }
@@ -245,6 +225,26 @@ class CameraShot(private val context: Context) {
          * on a desk: 37, and 107 with the torch on.
          */
         const val DARK = 45
+
+        /** The JPEG, turned upright if the camera only noted the turn in its EXIF, and no bigger than needed. */
+        fun decode(bytes: ByteArray): Bitmap? {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            var sample = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= DECODE_EDGE) sample *= 2
+            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
+            val degrees = runCatching {
+                when (ExifInterface(bytes.inputStream()).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                    ExifInterface.ORIENTATION_ROTATE_90 -> 90
+                    ExifInterface.ORIENTATION_ROTATE_180 -> 180
+                    ExifInterface.ORIENTATION_ROTATE_270 -> 270
+                    else -> 0
+                }
+            }.getOrDefault(0)
+            if (degrees == 0) return bitmap
+            return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, Matrix().apply { postRotate(degrees.toFloat()) }, true)
+                .also { if (it !== bitmap) bitmap.recycle() }
+        }
 
         /** The picture's average brightness, 0 to 255, from a 32 by 32 thumbnail. */
         fun brightness(bitmap: Bitmap): Int {

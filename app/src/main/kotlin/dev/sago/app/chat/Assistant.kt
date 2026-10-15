@@ -104,6 +104,34 @@ class Assistant(
     /** One still from the back camera, for "what's in front of me". */
     private val camera = dev.sago.app.device.CameraShot(context)
 
+    /** A half of a camera picture, saved, and what to call it ("top half (farther away)"). */
+    class Half(val file: File, val name: String)
+
+    /** The latest camera picture's two halves, as close-ups beside the whole. */
+    @Volatile private var lookHalves: Pair<Half, Half>? = null
+
+    /**
+     * [photo] cut in two along its long side: top and bottom when it is upright (the top is usually
+     * farther away, so near and far come with it), left and right when it is on its side.
+     */
+    private suspend fun halves(photo: Bitmap): Pair<Half, Half> {
+        val w = photo.width
+        val h = photo.height
+        // A tenth of overlap, so a thing on the line is whole in one of them.
+        return if (h >= w) {
+            val cut = h * 11 / 20
+            Half(saveImage(Bitmap.createBitmap(photo, 0, 0, w, cut)), "top half (farther away)") to
+                Half(saveImage(Bitmap.createBitmap(photo, 0, h - cut, w, cut)), "bottom half (nearer)")
+        } else {
+            val cut = w * 11 / 20
+            Half(saveImage(Bitmap.createBitmap(photo, 0, 0, cut, h)), "left half") to
+                Half(saveImage(Bitmap.createBitmap(photo, w - cut, 0, cut, h)), "right half")
+        }
+    }
+
+    /** Development builds: a photo to describe in place of the camera's next picture, for testing on known scenes. */
+    @Volatile var debugPhoto: File? = null
+
     /** The latest camera picture and when, for "tell me more" about it. */
     @Volatile private var lastLook: Pair<Long, File>? = null
 
@@ -167,13 +195,20 @@ class Assistant(
                 val earlierLook = lastLook?.takeIf { System.currentTimeMillis() - it.first < LOOK_FOLLOW_UP_MS }?.second
                 val lookAgain = !looking && command == null && image == null && screen == null && earlierLook != null &&
                     FOLLOW_UP.containsMatchIn(text) && text.trim().split(' ').size <= FOLLOW_UP_WORDS
-                if (!looking && !lookAgain) lastLook = null
+                if (!looking && !lookAgain) {
+                    lastLook = null
+                    lookHalves = null
+                }
                 var cameraProblem: String? = null
                 val photo = when {
                     looking -> {
                         // Said at once: the user holds still while the picture is taken.
                         hooks?.onFiller?.invoke(LOOKING)
-                        val shot = dev.sago.app.engine.SagoService.withCamera {
+                        val test = debugPhoto?.also { debugPhoto = null }
+                        val shot = if (test != null) {
+                            dev.sago.app.device.CameraShot.decode(test.readBytes())?.let { dev.sago.app.device.CameraShot.Result.Photo(it) }
+                                ?: dev.sago.app.device.CameraShot.Result.Failed("the test photo couldn't be read")
+                        } else dev.sago.app.engine.SagoService.withCamera {
                             val first = camera.take()
                             // Too dark to see anything (the user may not need the lights on): once more with the torch.
                             if (first is dev.sago.app.device.CameraShot.Result.Photo && dev.sago.app.device.CameraShot.brightness(first.bitmap) < dev.sago.app.device.CameraShot.DARK) {
@@ -183,6 +218,7 @@ class Assistant(
                         }
                         when (shot) {
                             is dev.sago.app.device.CameraShot.Result.Photo -> saveImage(shot.bitmap).also {
+                                lookHalves = halves(shot.bitmap)
                                 shot.bitmap.recycle()
                                 lastLook = System.currentTimeMillis() to it
                                 // "Tell me more" is about this picture now, not an earlier web search.
@@ -307,9 +343,17 @@ class Assistant(
                     val textCarries = (screenText?.length ?: 0) >= RICH_SCREEN_TEXT_CHARS
                     // A photo of the world has no text to lean on: the most the model can take in.
                     imageFile?.let { add(Part.ImageFile(it, visualBudget = if (textCarries && photo == null) 70 else 280)) }
+                    // The model sees a picture at 280 tokens at most in this build: its two halves as close-ups too, so
+                    // small things and colours come through (the whole view alone made a white mouse black).
+                    val halves = if (photo != null) lookHalves else null
+                    halves?.let { (a, b) ->
+                        add(Part.ImageFile(a.file, visualBudget = 280))
+                        add(Part.ImageFile(b.file, visualBudget = 280))
+                    }
+                    val views = halves?.let { (a, b) -> "The first picture is the whole view; the second and third are its ${a.name} and ${b.name}, closer up, for detail.\n" }.orEmpty()
                     val body = when {
-                        looking -> "$LOOK_PROMPT\nQuestion: $question"
-                        lookAgain -> "$LOOK_MORE_PROMPT\nQuestion: $question"
+                        looking -> "$views$LOOK_PROMPT\nQuestion: $question"
+                        lookAgain -> "$views$LOOK_MORE_PROMPT\nQuestion: $question"
                         // Up to four sentences got a 25-second list of every app on the home screen.
                         screenText != null && screen?.asked == true ->
                             "The user is asking about what is on their phone's screen (screenshot attached). What is on it, top to bottom:\n$screenText\n\n$SCREEN_PROMPT\nQuestion: $question"
@@ -744,7 +788,7 @@ class Assistant(
          * place, then things nearest first. No example objects: small models copy them into the answer.
          */
         const val LOOK_PROMPT = "You are describing what a phone camera sees to a blind person, spoken aloud, in five or six plain sentences. " +
-            "No lists, and never start with \"this image shows\". If the picture is dark, blurry or blocked, say so first and what to try. " +
+            "No lists, and never start with \"this image shows\". Only if the picture is dark, blurry or blocked, start by saying so and what to try; otherwise don't talk about the picture itself. " +
             "Then one sentence on where this is and the main thing in view. Then name the important things one by one, nearest first, " +
             "each with its colour, material, size and state, and where it is: left, middle or right, near or far, or on, beside or behind something else. " +
             "Name the things themselves, never just the kind of place. Describe people by their clothes and what they are doing only. " +
@@ -763,8 +807,11 @@ class Assistant(
         const val CHAT_MAX_AGE_MS = 60 * 60 * 1000L
         /** Below this much screen text, the screenshot carries the content and gets the full image budget. */
         const val RICH_SCREEN_TEXT_CHARS = 300
-        /** E4B loads in about 7-14 s on the phone; a question asked meanwhile waits this long at most. */
-        const val LOAD_WAIT_MS = 30_000L
+        /**
+         * E4B loads in about 7-14 s on the phone, but a switch from E2B right after an update took 36 s, and a
+         * question asked meanwhile failed at 30 s with "The model isn't ready yet".
+         */
+        const val LOAD_WAIT_MS = 60_000L
 
         /** Asking for more than a headline: read the top page, not just the snippets. */
         val DETAIL = Regex("""\b(details?|detailed|in depth|tell me more|more about|more on (that|this|it)|explain|elaborate|summari[sz]e|full story|the article|read (it|that|the page))\b""", RegexOption.IGNORE_CASE)

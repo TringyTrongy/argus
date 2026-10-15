@@ -160,6 +160,8 @@ class AppGraph(context: Context) {
                 object : BroadcastReceiver() {
                     override fun onReceive(c: Context, i: Intent) {
                         val text = i.getStringExtra("text") ?: return
+                        // `--es photo looktest/x.jpg`: that file (in the app's own files) stands in for the camera.
+                        i.getStringExtra("photo")?.let { assistant.debugPhoto = File(c.filesDir, it) }
                         val t0 = System.nanoTime()
                         var first: Double? = null
                         android.util.Log.i("Sago", "Ask: $text")
