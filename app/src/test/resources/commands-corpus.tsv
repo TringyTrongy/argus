@@ -128,9 +128,9 @@ multi-step	Open YouTube, search for Arijit Singh and play the second video.	step
 multi-step	Open YouTube and search for tom and jerry, then play the first video.	play(tom and jerry)	as above (relabelled)
 multi-step	Open Spotify, search for jazz and tap the first result.	steps[search_in(spotify; jazz), tap(the first result)]	search then a tap on a result
 multi-step	Open YouTube. Then search for lofi songs. And play the first one.	play(lofi songs)	as above (relabelled)
-multi-step	Search for lofi songs and play the first one.	steps[search_here(lofi songs; sure), tap_play(the first one)]	search followed by a play-nth step implies in-app (spec example); slightly debatable
-multi-step	Search lofi beats. Play the first one.	steps[search_here(lofi beats; sure), tap_play(the first one)]	split by full stop; play-nth makes the search in-app; slightly debatable
-multi-step	Search for tom and jerry and play the first video.	steps[search_here(tom and jerry; sure), tap_play(the first video)]	only the last 'and' splits; play-nth makes it in-app; slightly debatable
+multi-step	Search for lofi songs and play the first one.	steps[search_here(lofi songs; unsure), tap_play(the first one)]	search followed by a play-nth step implies in-app (spec example); slightly debatable (first step unsure: it stands on its own)
+multi-step	Search lofi beats. Play the first one.	steps[search_here(lofi beats; unsure), tap_play(the first one)]	split by full stop; play-nth makes the search in-app; slightly debatable (first step unsure: it stands on its own)
+multi-step	Search for tom and jerry and play the first video.	steps[search_here(tom and jerry; unsure), tap_play(the first video)]	only the last 'and' splits; play-nth makes it in-app; slightly debatable (first step unsure: it stands on its own)
 multi-step	Search YouTube for lofi songs and play the second video.	steps[search_in(youtube; lofi songs), tap_play(the second video)]	named-app search then play nth
 multi-step	Open Spotify. Search for jazz. Play the first one.	steps[search_in(spotify; jazz), tap_play(the first one)]	three sentences; open+search merge then play nth
 multi-step	And search for lofi songs.	search_here(lofi songs; sure)	leading 'and' marks a follow-up, so in-app
@@ -330,3 +330,91 @@ asr-keyword	Command, tap subscribe.	tap(subscribe)	tap rule after keyword
 asr-keyword	Command, open YouTube and then play lofi songs.	play(lofi songs)	keyword plus open+play merge
 asr-keyword	Command, type hello and press enter.	type(hello; submit=yes)	type rule after keyword
 asr-keyword	Command, turn on bluetooth.	toggle(bluetooth; on)	existing rule after keyword
+breakers-false-commands	Leave it.	null	found by the breaker agents (false-commands); parser said nav(home)
+breakers-false-commands	Call recording on OnePlus 15, how do I turn it on?	null	found by the breaker agents (false-commands); parser said cannot(make calls)
+breakers-false-commands	Phone heating while charging, is it normal?	null	found by the breaker agents (false-commands); parser said cannot(make calls)
+breakers-false-commands	WhatsApp backup is stuck at 0 percent, what should I do?	null	found by the breaker agents (false-commands); parser said cannot(send messages)
+breakers-false-commands	Text to speech models that run offline on Android?	null	found by the breaker agents (false-commands); parser said cannot(send messages)
+breakers-false-commands	Switch off phone at night, is it good for the battery?	null	found by the breaker agents (false-commands); parser said switch(phone at night, is it good for the battery; off)
+breakers-false-commands	Turn off auto update in Play Store, how to do it?	null	found by the breaker agents (false-commands); parser said switch(auto update in Play Store, how to do it; off)
+breakers-false-commands	Tap water or RO water, which is better?	null	found by the breaker agents (false-commands); parser said tap(water or RO water, which is better)
+breakers-false-commands	Hit me with a fun fact about space.	null	found by the breaker agents (false-commands); parser said tap(me with a fun fact about space)
+breakers-false-commands	Choose between Kotlin and Flutter for my next app.	null	found by the breaker agents (false-commands); parser said tap(between Kotlin and Flutter for my next app)
+breakers-false-commands	Select query to find the second highest salary.	null	found by the breaker agents (false-commands); parser said tap(query to find the second highest salary)
+breakers-false-commands	Touch screen not working after the update.	null	found by the breaker agents (false-commands); parser said tap(screen not working after the update)
+breakers-false-commands	Play Store is stuck on download pending, how do I fix it?	null	found by the breaker agents (false-commands); parser said play(Store is stuck on download pending, how do I fix it)
+breakers-false-commands	Watch hours needed for monetisation on YouTube?	null	found by the breaker agents (false-commands); parser said play(hours needed for monetisation)
+breakers-false-commands	Can you play chess with me?	null	found by the breaker agents (false-commands); parser said play(chess with me)
+breakers-false-commands	Listen to me, I want to plan a trip to Goa.	null	found by the breaker agents (false-commands); parser said play(me, I want to plan a trip to Goa)
+breakers-false-commands	Type inference in Kotlin, how does it work?	null	found by the breaker agents (false-commands); parser said type(inference; submit=no)
+breakers-false-commands	Can you type in Tamil?	null	found by the breaker agents (false-commands); parser said type(in Tamil; submit=no)
+breakers-false-commands	Open source tools to find memory leaks in Android.	null	found by the breaker agents (false-commands); parser said search_in(source tools to; memory leaks in Android)
+breakers-false-commands	YouTube search history, how do I delete it?	null	found by the breaker agents (false-commands); parser said search_in(YouTube; history, how do I delete it)
+breakers-false-commands	Chrome search engine, how do I change it to DuckDuckGo?	null	found by the breaker agents (false-commands); parser said search_in(Chrome; engine, how do I change it to DuckDuckGo)
+breakers-false-commands	Find out who unfollowed me on Instagram.	null	found by the breaker agents (false-commands); parser said search_in(Instagram; out who unfollowed me)
+breakers-false-commands	Show me how to block someone on Instagram.	null	found by the breaker agents (false-commands); parser said search_in(Instagram; how to block someone)
+breakers-false-commands	Search operation in a binary search tree, time complexity?	null	found by the breaker agents (false-commands); parser said search_here(operation in a binary search tree, time complexity; unsure)
+breakers-false-commands	Can you find the error on this screen?	null	found by the breaker agents (false-commands); parser said search_here(the error; sure)
+breakers-false-commands	Find the derivative of x squared and then show me the steps.	null	found by the breaker agents (false-commands); parser said steps[search_here(the derivative of x squared; sure), show(the steps)]
+breakers-false-commands	Find the best laptop under 60000 and choose one for me.	null	found by the breaker agents (false-commands); parser said steps[search_here(the best laptop under 60000; sure), tap(one)]
+breakers-false-commands	Also show me the code in Kotlin.	null	found by the breaker agents (false-commands); parser said search_in?(Kotlin; the code) or search_here(the code in Kotlin; sure)
+breakers-false-commands	Launch date of OnePlus 16?	null	found by the breaker agents (false-commands); parser said open(date of OnePlus 16)
+breakers-false-commands	Can you open apps for me?	open(apps)	'apps' is a settings page Sago opens; read as a request (relabelled)
+breakers-missed-commands	Open YouTube. Then, search for lofi songs.	search_in(youtube; lofi songs)	found by the breaker agents (missed-commands); parser said search_in(YouTube. Then; lofi songs)
+breakers-missed-commands	Open YouTube and after that search for lofi songs.	search_in(youtube; lofi songs)	found by the breaker agents (missed-commands); parser said search_in(YouTube and after that; lofi songs)
+breakers-missed-commands	Open YouTube first, then search for lofi songs.	search_in(youtube; lofi songs)	found by the breaker agents (missed-commands); parser said search_in(YouTube first; lofi songs)
+breakers-missed-commands	First open YouTube, then search for lofi songs.	search_in(youtube; lofi songs)	found by the breaker agents (missed-commands); parser said null
+breakers-missed-commands	Um, now find lofi songs.	search_here(lofi songs; sure)	found by the breaker agents (missed-commands); parser said null
+breakers-missed-commands	Search YouTube for Kesariya and play it.	play(kesariya)	found by the breaker agents (missed-commands); parser said steps[search_in(YouTube; Kesariya), play(it)]
+breakers-missed-commands	Open YouTube and show me my subscriptions.	steps[open(youtube), show(my subscriptions)]	found by the breaker agents (missed-commands); parser said search_in(YouTube; my subscriptions)
+breakers-missed-commands	Open YouTube and go to my subscriptions.	steps[open(youtube), show(my subscriptions)]	found by the breaker agents (missed-commands); parser said open?(YouTube and go to my subscriptions)
+breakers-missed-commands	Open WhatsApp and call Amma.	steps[open(whatsapp), cannot(make calls)]	found by the breaker agents (missed-commands); parser said open(WhatsApp and call Amma)
+breakers-missed-commands	Play Store, search for WhatsApp.	search_in(play store; whatsapp)	found by the breaker agents (missed-commands); parser said steps[play(Store), search_here(WhatsApp; sure)]
+breakers-missed-commands	Google Maps, search for petrol pumps near me.	search_in(google maps; petrol pumps near me)	found by the breaker agents (missed-commands); parser said null
+breakers-missed-commands	On YouTube, play Kesariya.	play(kesariya)	found by the breaker agents (missed-commands); parser said null
+breakers-missed-commands	Open YouTube and watch the Pushpa 2 trailer.	play(pushpa 2 trailer)	found by the breaker agents (missed-commands); parser said open?(YouTube and watch the Pushpa 2 trailer)
+breakers-missed-commands	Search about Kotlin coroutines on YouTube.	search_in(youtube; kotlin coroutines)	found by the breaker agents (missed-commands); parser said search_in(YouTube; about Kotlin coroutines)
+breakers-missed-commands	Search for Kotlin tutorials on YouTube in Hindi.	search_in(youtube; kotlin tutorials in hindi)	found by the breaker agents (missed-commands); parser said search_in?(Hindi; Kotlin tutorials on YouTube) or search_here(Kotlin tutorials on YouTube in Hindi; unsure)
+breakers-missed-commands	Search for petrol pumps on Google Maps near me.	search_in(google maps; petrol pumps near me)	found by the breaker agents (missed-commands); parser said search_here(petrol pumps on Google Maps near me; unsure)
+breakers-missed-commands	Search on YouTube, lofi songs.	search_in(youtube; lofi songs)	found by the breaker agents (missed-commands); parser said search_here(on YouTube, lofi songs; unsure)
+breakers-missed-commands	Search for lofi songs in this page.	search_here(lofi songs; sure)	found by the breaker agents (missed-commands); parser said search_in?(this page; lofi songs) or search_here(lofi songs in this page; unsure)
+breakers-missed-commands	Search for lofi songs over here.	search_here(lofi songs; sure)	found by the breaker agents (missed-commands); parser said search_here(lofi songs over; sure)
+breakers-missed-commands	Open the search bar and type lofi songs.	steps[tap(the search bar), type(lofi songs; submit=no)]	found by the breaker agents (missed-commands); parser said steps[search_in(the; bar), type(lofi songs; submit=no)]
+breakers-missed-commands	Type lofi songs and then press enter.	type(lofi songs; submit=yes)	found by the breaker agents (missed-commands); parser said type(lofi songs and then press enter; submit=no)
+breakers-missed-commands	Turn on Bluetooth and Wi-Fi.	steps[toggle(bluetooth; on), toggle(wifi; on)]	found by the breaker agents (missed-commands); parser said switch(Bluetooth and Wi-Fi; on)
+breakers-missed-commands	Scroll down a little bit.	scroll(down)	found by the breaker agents (missed-commands); parser said null
+breakers-missed-commands	Search YouTube for how to deploy a Spring Boot app on AWS using Docker and Kubernetes.	search_in(youtube; how to deploy a spring boot app on aws using docker and kubernetes)	found by the breaker agents (missed-commands); parser said null
+breakers-missed-commands	Search and play Kesariya on YouTube.	play(kesariya)	found by the breaker agents (missed-commands); parser said null
+breakers-missed-commands	Bring up the Pushpa 2 trailer on YouTube.	search_in(youtube; pushpa 2 trailer)	found by the breaker agents (missed-commands); parser said open?(Pushpa 2 trailer on YouTube)
+breakers-missed-commands	Please, open YouTube.	open(youtube)	found by the breaker agents (missed-commands); parser said null
+breakers-missed-commands	Kindly open YouTube.	open(youtube)	found by the breaker agents (missed-commands); parser said null
+breakers-missed-commands	Search, search for lofi songs.	search_here(lofi songs; unsure)	found by the breaker agents (missed-commands); parser said search_in?(search; lofi songs) or search_here(search for lofi songs; unsure)
+breakers-splits-and-keyword	Type good morning and then press enter.	type(good morning; submit=yes)	found by the breaker agents (splits-and-keyword); parser said type(good morning and then press enter; submit=no)
+breakers-splits-and-keyword	Type on my way and hit send.	type(on my way; submit=yes)	found by the breaker agents (splits-and-keyword); parser said type(on my way and hit send; submit=no)
+breakers-splits-and-keyword	Turn off Wi-Fi and Bluetooth.	steps[toggle(wifi; off), toggle(bluetooth; off)]	found by the breaker agents (splits-and-keyword); parser said switch(Wi-Fi and Bluetooth; off)
+breakers-splits-and-keyword	Hit like and subscribe.	steps[tap(like), tap(subscribe)]	found by the breaker agents (splits-and-keyword); parser said tap(like and subscribe)
+breakers-splits-and-keyword	Open YouTube and also play Kesariya.	play(kesariya)	found by the breaker agents (splits-and-keyword); parser said open?(YouTube and also play Kesariya)
+breakers-splits-and-keyword	Turn on the flashlight and also set a timer for 2 minutes.	steps[torch(on), timer(120)]	found by the breaker agents (splits-and-keyword); parser said switch(the flashlight and also set a timer for 2 minutes; on)
+breakers-splits-and-keyword	Tap subscribe and after that tap the bell icon.	steps[tap(subscribe), tap(the bell icon)]	found by the breaker agents (splits-and-keyword); parser said tap(subscribe and after that tap the bell icon)
+breakers-splits-and-keyword	Play lofi songs and make it louder.	steps[play(lofi songs), volume(up)]	found by the breaker agents (splits-and-keyword); parser said play(lofi songs and make it louder)
+breakers-splits-and-keyword	Tap subscribe and hit the bell icon.	steps[tap(subscribe), tap(the bell icon)]	found by the breaker agents (splits-and-keyword); parser said tap(subscribe and hit the bell icon)
+breakers-splits-and-keyword	Play some rain sounds and wake me up at 6 a.m.	steps[play(some rain sounds), alarm(6:00)]	found by the breaker agents (splits-and-keyword); parser said play(some rain sounds and wake me up at 6 a.m)
+breakers-splits-and-keyword	Open WhatsApp and message Rahul.	steps[open(whatsapp), cannot(send messages)]	found by the breaker agents (splits-and-keyword); parser said open(WhatsApp and message Rahul)
+breakers-splits-and-keyword	Open YouTube. Now play Kesariya.	play(kesariya)	found by the breaker agents (splits-and-keyword); parser said open(YouTube. Now play Kesariya)
+breakers-splits-and-keyword	Open Settings, also turn on Bluetooth.	steps[open(settings), toggle(bluetooth; on)]	found by the breaker agents (splits-and-keyword); parser said open?(Settings, also turn on Bluetooth)
+breakers-splits-and-keyword	Open YouTube and then, play Kesariya.	play(kesariya)	found by the breaker agents (splits-and-keyword); parser said search_in(YouTube and then; Kesariya)
+breakers-splits-and-keyword	Go home, then, open Spotify.	steps[nav(home), open(spotify)]	found by the breaker agents (splits-and-keyword); parser said null
+breakers-splits-and-keyword	Um, then look up Kotlin tutorials.	search_here(kotlin tutorials; sure)	found by the breaker agents (splits-and-keyword); parser said null
+breakers-splits-and-keyword	Show me how to enable developer options and turn on USB debugging.	null	found by the breaker agents (splits-and-keyword); parser said steps[show(how to enable developer options), switch(USB debugging; on)]
+breakers-splits-and-keyword	Now show me how to make the chutney.	null	found by the breaker agents (splits-and-keyword); parser said show(how to make the chutney)
+breakers-splits-and-keyword	Now find out who won the IPL final.	null	found by the breaker agents (splits-and-keyword); parser said search_here(out who won the IPL final; sure)
+breakers-splits-and-keyword	Command prompt keeps closing on Windows 11, what do I do?	null	found by the breaker agents (splits-and-keyword); parser said unclear(prompt keeps closing on Windows 11, what do I do)
+breakers-splits-and-keyword	Commands to check the Java version.	null	found by the breaker agents (splits-and-keyword); parser said unclear(to check the Java version)
+breakers-splits-and-keyword	Command mode in Vim, how do I get out of it?	null	found by the breaker agents (splits-and-keyword); parser said unclear(in Vim, how do I get out of it)
+breakers-splits-and-keyword	Command, open YouTube and like the first video.	unclear(open youtube and like the first video)	found by the breaker agents (splits-and-keyword); parser said open(YouTube and like the first video)
+breakers-splits-and-keyword	Command, play Kesariya and add it to my playlist.	unclear(play kesariya and add it to my playlist)	found by the breaker agents (splits-and-keyword); parser said play(Kesariya and add it to my playlist)
+breakers-splits-and-keyword	Actually, open Spotify.	open(spotify)	found by the breaker agents (splits-and-keyword); parser said null
+breakers-splits-and-keyword	Can you play music offline?	null	found by the breaker agents (splits-and-keyword); parser said play(music offline)
+breakers-splits-and-keyword	Search YouTube for how to set up Android Studio on Windows 11 step by step in Tamil.	search_in(youtube; how to set up android studio on windows 11 step by step in tamil)	found by the breaker agents (splits-and-keyword); parser said null
+breakers-splits-and-keyword	Find the nearest petrol pump and open Google Maps.	null	a bare 'find…' first is a question, so the sentence is; the model answers (relabelled)
+breakers-splits-and-keyword	Type I'm on my way.	type(i'm on my way; submit=no)	found by the breaker agents (splits-and-keyword); parser said null

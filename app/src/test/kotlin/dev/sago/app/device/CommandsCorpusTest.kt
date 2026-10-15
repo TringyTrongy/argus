@@ -38,7 +38,7 @@ class CommandsCorpusTest {
 
     private fun norm(s: String): String = s.lowercase()
         .replace(Regex("""[^\p{L}\p{N}();\[\],?=: -]"""), "")
-        .replace(Regex("""([(\[;,]) *(the|my) """), "$1")
+        .replace(Regex("""([(\[;,]) *(the|my) """), "$1 ")
         .replace(Regex("""\s+"""), " ").replace(" ;", ";").replace("( ", "(").replace(" )", ")").trim()
 
     companion object {

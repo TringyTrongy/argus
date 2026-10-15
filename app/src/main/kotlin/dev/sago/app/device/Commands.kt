@@ -63,12 +63,19 @@ enum class NavAction { BACK, HOME, RECENTS, NOTIFICATIONS, QUICK_SETTINGS, SCREE
  */
 object Commands {
     private val I = RegexOption.IGNORE_CASE
-    private const val POLITE = """(please\s+|can you\s+|could you\s+|would you\s+|will you\s+|i want you to\s+|i'd like you to\s+|go ahead and\s+|just\s+)*"""
-    private val LEAD = Regex("""^\s*((hey|hi|okay|ok)[,.]?\s+)?(sago[,.!]?\s+)?((ok(ay)?|so|alright|like(?=,))[,.]?\s+)*$POLITE((and then|and also|and|then|now|next|also|after that)[,.]?\s+)*$POLITE""", I)
-    private val TAIL = Regex("""([,\s]+(for me|please|now|right now|quickly))*[\s,]*[.!?]*\s*$""", I)
+    private const val POLITE = """(please,?\s+|kindly\s+|can you\s+|could you\s+|would you\s+|will you\s+|i want you to\s+|i'd like you to\s+|go ahead and\s+|just\s+)*"""
+    private val LEAD = Regex("""^\s*((hey|hi|okay|ok)[,.]?\s+)?(sago[,.!]?\s+)?((ok(ay)?|so|alright|actually|first|firstly|like(?=,))[,.]?\s+)*$POLITE((and then|and also|and|then|now|next|also|after that)[,.]?\s+)*$POLITE""", I)
+    private val TAIL = Regex("""([,\s]+(for me|please|now|right now|quickly|first))*[\s,]*[.!?]*\s*$""", I)
     /** "Open YouTube and, um, search for, lo-fi songs": the speaker's pauses, as the transcript writes them. */
     private val FILLER = Regex(""",?\s*\b(?:um+|uh+|uhm+|erm+|hmm+)\b[,.]?(?=\s|$)""", I)
-    private val PAUSE_AFTER_FOR = Regex("""\b(for|search|type),\s+""", I)
+    private val PAUSE_AFTER_FOR = Regex("""\b(for|search|type|then|and|also|now|first|play|open),\s+""", I)
+    /** "Search, search for lofi songs": a word said twice as the speaker starts again. */
+    private val STUTTER = Regex("""\b(search|open|play|type|tap|find|go|show|turn|scroll)[,.]?\s+\1\b""", I)
+    /**
+     * "Tap water or RO water, which is better?", "WhatsApp backup is stuck, what should I do?": a
+     * question at the end makes the whole of it a question, however it begins.
+     */
+    private val QUESTION_TAIL = Regex("""[,;.]\s+(?:so\s+|but\s+|and\s+)?(?:how|what|what's|which|why|when|where|who|is it|is this|is that|is there|are they|are there|are these|should i|shall i|do i|does it|does this|can i|can it|will it|how's|time complexity)\b""", I)
     /** App names as speech-to-text splits them. */
     private val SPOKEN_NAMES = listOf(
         Regex("""\byou tube\b""", I) to "YouTube",
@@ -84,7 +91,11 @@ object Commands {
      * model and no web search. "Hey Sago, command, search lofi songs" searches the app on screen.
      */
     const val KEYWORD = "command"
-    private val KEYWORD_LEAD = Regex("""^${KEYWORD}s?(?: mode)?\b[,.:;!]?\s*""", I)
+    /**
+     * The keyword with a pause after it, or straight before something to do: "command prompt keeps
+     * closing" and "commands to check the Java version" are questions about commands.
+     */
+    private val KEYWORD_LEAD = Regex("""^${KEYWORD}s?(?: mode)?(?:[,.:;!]\s*|\s+(?=(?:$VERBS)\b)|$)""", I)
     /**
      * "And search for cats", "then play the first one": the rest of something already being done, so a
      * bare search is in the app on screen.
@@ -93,51 +104,75 @@ object Commands {
 
     private val BACK = Regex("""^((go|navigate|move|take me) )?back( a page| one page| a screen| one screen)?$|^((go|take me) )?(back )?to the (previous|last) (page|screen)$|^(the )?previous (page|screen)$|^(press|tap|hit|click) (the )?back( button)?$""", I)
     /** "Go back to the home screen" said nothing but "Going back to the home screen." on the phone: the model's words, nothing done. */
-    private val HOME = Regex("""^(go|head|take me|get me|bring me|return|navigate|switch)( back)?( to)?( the)? home( screen)?$|^(the )?home( screen)?$|^(press|tap|hit|click) (the )?home( button)?$|^(close|exit|leave|quit) (this|the|this app|the app|it|the current app)$|^minimi[sz]e (this|it|the app)$""", I)
+    // "Leave it" is "never mind", not "leave this app".
+    private val HOME = Regex("""^(go|head|take me|get me|bring me|return|navigate|switch)( back)?( to)?( the)? home( screen)?$|^(the )?home( screen)?$|^(press|tap|hit|click) (the )?home( button)?$|^(close|exit|quit) (this|the|this app|the app|it|the current app)$|^leave (this app|the app|the current app)$|^minimi[sz]e (this|it|the app)$""", I)
     private val RECENTS = Regex("""^(show|open)( me)? (my |the )?recent( apps| applications|s)?$|^(switch|change) apps$""", I)
     private val NOTIFICATIONS = Regex("""^(show|open|pull down|check)( me)? (my |the )?notifications?( shade| panel)?$""", I)
     private val QUICK = Regex("""^(open|show|pull down) (the )?quick settings( panel)?$""", I)
     private val SCREENSHOT = Regex("""^(take|grab|capture) a screen ?shot( of (this|the screen|my screen))?$|^screen ?shot( this)?$""", I)
     private val LOCK = Regex("""^lock (the |my )?(screen|phone|device)$""", I)
 
-    private val SCROLL = Regex("""^(scroll|swipe|move|go|page)( the page| it)? (up|down|left|right)( a bit| a little| more)?$""", I)
+    private val SCROLL = Regex("""^(scroll|swipe|move|go|page)( the page| it)? (up|down|left|right)( a bit| a little| a little bit| a lot| more| slowly| all the way| to the (top|bottom))?$""", I)
     private val TAP = Regex("""^(click|tap|press|hit|select|choose|touch|push)( on| at)? (.+)$""", I)
-    private val TYPE = Regex("""^type (.+?)(?: (?:in|into|in the|into the|on the) (.+?))?( and (press enter|hit enter|enter|search|send|submit|go))?$""", I)
-    /** "Type 2 diabetes", "types of": not typing. */
-    private val NOT_TYPING = Regex("""^types?\s+(of|\d|one|two|1|2|i|ii)\b""", I)
-    /** Ways to ask for a search. */
-    private const val FIND = """(?:search(?: up)?(?: for)?|look(?: up| for)|find(?: me)?|pull up|show me|get me)"""
+    /**
+     * Not a thing to tap: "hit me with a fun fact", "choose between Kotlin and Flutter", "touch screen not
+     * working". A button's name is a few words, unless it is "the second video in the list".
+     */
+    private val NOT_TAP = Regex("""^(release|me|us|you|between|wisely)\b|\b(is|are|was|were|isn't|not|which)\b""", I)
+    private val PLACE = Regex("""\b(first|second|third|fourth|fifth|last|top|next|1st|2nd|3rd|4th|5th)\s+(video|result|item|one|song|post|link|option|row|card|track|episode)""", I)
+    private const val MAX_TAP_WORDS = 5
+    /** "Open the search bar": tap it, not "search the app called 'the' for 'bar'". */
+    private val SEARCH_BAR = Regex("""^(?:open|tap|click|press|select)(?: on)? (?:the )?search(?: bar| box| field| icon| button)?$""", I)
+    private val TYPE = Regex("""^type (.+?)(?: (?:in|into|in the|into the|on the) (.+?))?((?:,| and(?: then)?| then) (?:press |hit |tap |click )?(?:enter|search|send|submit|go))?$""", I)
+    /** "Type 2 diabetes", "types of", "type inference", "can you type in Tamil": not typing. */
+    private val NOT_TYPING = Regex("""^types?\s+(?:(?:of|one|two|in|with|faster|fast|without|safety|inference|casting|script|system|checker|checking)\b|\d|ii?(?=\s|$))""", I)
+    /** Ways to ask for a search; "find out", "show me how to" ask for an answer instead. */
+    private const val FIND = """(?:search(?: up)?(?: for| about)?|look(?: up| for)|find(?! out\b)(?: me)?|pull up|bring up|show me(?! how\b| what\b| why\b| where\b| when\b| the way\b)|get me)"""
+    /** After "open YouTube and": the searching words only ("open YouTube and show me my subscriptions" is two steps). */
+    private const val OPEN_FIND = """(?:search(?: up)?(?: for| about)?|look(?: up| for)|find(?! out\b)(?: me)?)(?! (?:bar|box|field|icon|button)\b)"""
+    /** Words that start a thing to do: what may follow the keyword without a pause, and starts a next step. */
+    private const val VERBS = """open|launch|start|search|look|find|play|watch|tap|click|press|select|type|scroll|swipe|go|turn|switch|set|close|show|take|put|pull|bring|get|listen|pause|mute|enable|disable|increase|decrease|lower|raise|like|subscribe|share|call|message|text|send|dial|email|make|add|wake|remind|hit|choose"""
     /** Apps known by name: a search "on" one of these is an in-app search for sure. */
     private const val KNOWN_NAMES = """youtube|you tube|youtube music|yt music|google maps|maps|play store|google play|spotify|amazon|amazon prime|prime video|flipkart|myntra|meesho|swiggy|zomato|netflix|hotstar|jiohotstar|instagram|chrome|gmail|google photos|photos|gallery|settings|contacts|files|whatsapp|telegram|reddit|linkedin|pinterest|jiosaavn|gaana|wynk|apple music"""
     private val KNOWN = Regex("""^(?:$KNOWN_NAMES)$""", I)
     private val YOUTUBE = Regex("""^(youtube|you tube)$""", I)
     /** The web, which Sago searches itself: "search the web for…", "google it". */
-    private const val WEB_WORDS = """(?:the )?(?:web|internet|net|google(?! maps| play| photos| drive| keep| news| lens| docs| sheets| calendar| pay| fit| home)|online|bing|duck ?duck ?go)"""
+    /** Google's own apps, which are not the web: "search Google Maps for petrol pumps". */
+    private const val NOT_GOOGLE_APP = """(?! maps| play| photos| drive| keep| news| lens| docs| sheets| calendar| pay| fit| home)"""
+    private const val WEB_WORDS = """(?:the )?(?:web|internet|net|google$NOT_GOOGLE_APP|online|bing|duck ?duck ?go)"""
     /** "Search is not working", "search engines other than Google": "search" the noun, not the verb. */
-    private val NOT_SEARCH = Regex("""^(?:search|look)(?: up)?\s+(?:is|isn't|was|are|were|not|doesn't|don't|does|did|keeps|has|had|bar|box|engines?|history|results?|and|or|options?|buttons?|features?|functions?|algorithms?|terms?|console|optimi[sz]ation)\b""", I)
-    private val WEB_SEARCH = Regex("""^(?:$FIND|google)\b.*\b(?:on|in|using|with) $WEB_WORDS$|^(?:search|look) (?:on |in |up )?$WEB_WORDS\b|^google\b""", I)
+    private val NOT_SEARCH = Regex("""^(?:search|look)(?: up)?\s+(?:is|isn't|was|are|were|not|doesn't|don't|does|did|keeps|has|had|bar|box|engines?|history|results?|and|or|options?|buttons?|features?|functions?|algorithms?|terms?|console|optimi[sz]ation|operations?|trees?|space|query|queries|party|warrant)\b""", I)
+    private val WEB_SEARCH = Regex("""^(?:$FIND|google)\b.*\b(?:on|in|using|with) $WEB_WORDS$|^(?:search|look) (?:on |in |up )?$WEB_WORDS\b|^google\b$NOT_GOOGLE_APP""", I)
     /** "Search for cats here", "search this app for cats": in the app on screen. */
-    private const val HERE_WORDS = """here|in here|on here|right here|in this app|on this app|in the app|on this page|on this screen|on the screen|on screen"""
+    private const val HERE_WORDS = """here|in here|on here|right here|over here|in this app|on this app|in the app|on this page|in this page"""
     private val SEARCH_HERE = listOf(
         Regex("""^$FIND (.+?) (?:$HERE_WORDS)$""", I),
-        Regex("""^(?:search|look) (?:here|in here|on here|this app|in this app|on this app|this page|on this page|in the app)[,.]? (?:for )?(.+)$""", I),
+        Regex("""^(?:search|look) (?:here|in here|on here|over here|this app|in this app|on this app|this page|on this page|in the app)[,.]? (?:for )?(.+)$""", I),
     )
-    /** "Open YouTube and search for cats", "go to Amazon, then look up headphones". */
-    private val OPEN_SEARCH = Regex("""^(?:open|launch|start|go to|go on|switch to|fire up|bring up|pull up)(?: up)? (.+?)(?: app)?[,.]?(?: and)?(?: then)? $FIND (?:for )?(.+)$""", I)
+    /** "Open YouTube and search for cats", "open YouTube first, then look up headphones". */
+    private val OPEN_SEARCH = Regex("""^(?:open|launch|start|go to|go on|switch to|fire up|bring up|pull up)(?: up)? (.+?)(?: app)?(?:[,.]?\s+(?:first|and|then|after that|also|now)\b[,.]?)*[,.]? $OPEN_FIND (?:for )?(.+)$""", I)
     /** "YouTube, search for cats". */
     private val APP_SEARCH = Regex("""^((?:the )?(?:$KNOWN_NAMES))(?: app)?[,.]? (?:and )?$FIND (?:for )?(.+)$""", I)
+    /** "Search on YouTube, lofi songs". */
+    private val SEARCH_APP_FIRST = Regex("""^$FIND (?:on|in) (?:the )?($KNOWN_NAMES)(?: app)?[,.]? (?:for )?(.+)$""", I)
     /** "Search YouTube for cats", "search in Spotify for jazz"; not "search for cats for my project". */
-    private val SEARCH_APP_FOR = Regex("""^search (?:on |in |inside |through )?(?!for\b)(.+?)(?: app)? for (.+)$""", I)
+    private val SEARCH_APP_FOR = Regex("""^search (?:on |in |inside |through )?(?!for\b|about\b)(.+?)(?: app)? for (.+)$""", I)
     /** "On YouTube, search for cats". */
     private val ON_APP_SEARCH = Regex("""^(?:on|in|inside|within|over on) (.+?)(?: app)?[,.]? (?:and )?$FIND (?:for )?(.+)$""", I)
+    /** "Search for Kotlin tutorials on YouTube in Hindi", "…on Google Maps near me": a known app, then more of the query. */
+    private val SEARCH_ON_KNOWN = Regex("""^$FIND (?:for )?(.+?) (?:on|in|using|with) (?:the )?($KNOWN_NAMES)(?: app)?(?: (.+))?$""", I)
+    /** "Search and play Kesariya on YouTube". */
+    private val SEARCH_AND_PLAY = Regex("""^(?:search|look up|find)(?: for)? and play (.+?)(?: (?:on|in) (?:youtube|you tube))?$""", I)
+    /** Not an app to search in: "find the error on this screen" is about the screen. */
+    private val NOT_APP = Regex("""^(?:screen|this screen|page|this page|app|this app|phone|device|it|this|that|here|there)$""", I)
     /** "Search for restaurants in Chennai on Zomato": the app is after the last "on" or "in". */
     private val SEARCH_ON = Regex("""^($FIND) ((.+) (?:on|in|inside|using|with|from|through) (.+?))(?: app)?$""", I)
     /** "Search for cats": in the app on screen if it has a search (see [Command.SearchHere]). */
     private val SEARCH = Regex("""^search(?: up)?(?: for)? (.+)$""", I)
     /** After the keyword or another step, "find cats" and "look up cats" are searches too. */
-    private val SEARCH_SURE = Regex("""^(?:search(?: up)?(?: for)?|look(?: up| for)|find(?: me)?) (?:for )?(.+)$""", I)
-    /** After the keyword or another step: "show me my subscriptions" (see [Command.Show]). */
-    private val SHOW = Regex("""^(?:show me|show|pull up|bring up|get me|take me to) (.+)$""", I)
+    private val SEARCH_SURE = Regex("""^(?:search(?: up)?(?: for| about)?|look(?: up| for)|find(?! out\b)(?: me)?) (?:for )?(.+)$""", I)
+    /** After the keyword or another step: "show me my subscriptions", "go to the Shorts tab" (see [Command.Show]). */
+    private val SHOW = Regex("""^(?:show me|show|pull up|bring up|get me|take me to|go to|switch to) (?!how\b|what\b|why\b|where\b|when\b|the way\b)(.+)$""", I)
     /** A question, after the keyword: nothing for the phone to do. */
     private val ASKS = Regex("""^(?:what|what's|who|who's|whom|whose|why|how|how's|when|where|where's|which|is|are|was|were|do|does|did|should|shall|am)\b""", I)
 
@@ -145,12 +180,19 @@ object Commands {
     fun asks(text: String): Boolean = ASKS.containsMatchIn(core(text))
     /** "Play the second video": something on screen, by its place in the list. */
     private val PLAY_NTH = Regex("""^(?:play|watch|open|start) ((?:the )?(?:first|second|third|fourth|fifth|sixth|last|top|next|1st|2nd|3rd|4th|5th)(?: one| video| song| result| episode| track| clip| item| link| short)?)$""", I)
-    private val PLAY_IN = Regex("""^(?:play|watch|stream|listen to|put on) (.+?) (?:on|in|using|from) (?:the )?(youtube|you tube|youtube music|yt music|spotify|jiosaavn|gaana|wynk|apple music|amazon music|prime video|netflix|hotstar)(?: app)?$""", I)
+    private const val MEDIA_APPS = """youtube|you tube|youtube music|yt music|spotify|jiosaavn|gaana|wynk|apple music|amazon music|prime video|netflix|hotstar"""
+    private val PLAY_IN = Regex("""^(?:play|watch|stream|listen to|put on) (.+?) (?:on|in|using|from) (?:the )?($MEDIA_APPS)(?: app)?$""", I)
+    /** "On YouTube, play Kesariya". */
+    private val PLAY_ON_APP = Regex("""^(?:on|in) (?:the )?($MEDIA_APPS)(?: app)?[,.]? (?:play|watch|put on|listen to) (.+)$""", I)
     /** The top result: after a YouTube search, played the way "play despacito" is. */
     private val TOP = Regex("""^(the )?(first|top|1st)( one| video| result| song)?$""", I)
-    private val PLAY = Regex("""^(?:play|put on|listen to) (?:me |us )?(.+)$""", I)
-    /** "Play a game with me", "play along": not something to look up. */
-    private val NOT_PLAY = Regex("""^(a game|games|a quiz|trivia|with|along|around|20 questions|twenty questions|rock|dumb|hard to get)\b""", I)
+    private val PLAY = Regex("""^(?:play|put on|listen to|watch) (?:me |us )?(.+)$""", I)
+    /** "Play a game with me", "play along", "play chess with me": not something to look up. */
+    private val NOT_PLAY = Regex("""^(a game|games|a quiz|trivia|with|along|around|20 questions|twenty questions|rock|dumb|hard to get|store|me|us|chess|ludo|cards|antakshari)\b|\bwith (me|us)$|\boffline$""", I)
+    /** "Watch hours", "watch history": nouns, not "watch this". */
+    private val NOT_WATCH = Regex("""^watch (out|hours?|time|history|later|list|party|face|my|your)\b""", I)
+    /** "Play it", "play the video": the play button on screen, or the top result just searched for. */
+    private val PLAY_IT = Regex("""^(it|this|that|it again|the video|this video|the song|this song|the track)$""", I)
     private val OPEN = Regex("""^(open|launch|start|run|load|fire up|bring up|switch to|go to)( up)? (the )?(.+?)( app| application)?$""", I)
 
     private const val SET = """(?:set|start|put|create|make|run|add)(?: me| up)?"""
@@ -175,6 +217,8 @@ object Commands {
         Regex("""^remind me to (.+) in (.+)$""", I) to (2 to 1),
     )
     private val CALL = Regex("""^(?:call|phone|ring|dial|video call|facetime) (?!it\b|me\b|numbers?\b)(.+)$|^(?:text|message|send a (?:message|text|whatsapp|email) to|send an email to|email|whatsapp) (.+)$""", I)
+    /** "Call recording on OnePlus", "WhatsApp backup is stuck", "text to speech models": about calls and messages, not one to make. */
+    private val NOT_CALL = Regex("""^(?:recordings?|logs?|history|quality|waiting|forwarding|settings?|heating|screen|to speech|backup|status|web|business|update|groups?|channels?)\b|\b(?:is|are|was|were|isn't|aren't|not|keeps?|stuck|working)\b""", I)
     /** "Turn on captions", "turn the lights off": a switch on screen if there is one by that name, else not Sago's to switch. */
     private val SWITCH_OTHER = listOf(
         Regex("""^(?:turn|switch) (on|off) ((?:the |my )?.+)$""", I) to (2 to 1),
@@ -240,7 +284,7 @@ object Commands {
 
     /** The question with its "hey Sago, can you" and "for me, please" taken off. */
     fun core(question: String): String {
-        var s = question.replace('’', '\'').replace(FILLER, "").replace(PAUSE_AFTER_FOR, "$1 ")
+        var s = question.replace('’', '\'').replace(FILLER, "").replace(PAUSE_AFTER_FOR, "$1 ").replace(STUTTER, "$1")
         for ((spoken, name) in SPOKEN_NAMES) s = s.replace(spoken, name)
         return s.replace(LEAD, "").replace(TAIL, "").trim()
     }
@@ -250,43 +294,54 @@ object Commands {
      * keyword request), so a bare "find cats" is a search too.
      */
     fun parse(question: String, sure: Boolean = false): Command? {
+        val tidy = question.replace('’', '\'').replace(FILLER, "")
         val said = core(question)
         val keyword = KEYWORD_LEAD.find(said)
+        if (keyword == null && QUESTION_TAIL.containsMatchIn(tidy)) return null
         val q = if (keyword != null) core(said.substring(keyword.range.last + 1)) else said
         if (q.isEmpty()) return if (keyword != null) Command.Unclear("") else null
         if (q.split(' ').size > MAX_WORDS) return keyword?.let { Command.Unclear(q) }
-        val certain = sure || keyword != null || CONTINUES.containsMatchIn(question.replace('’', '\''))
-        val steps = steps(q, certain) ?: return keyword?.let { Command.Unclear(q) }
-        return merged(steps, firm = keyword != null)
+        val firm = sure || keyword != null
+        val steps = steps(q, sure = firm || CONTINUES.containsMatchIn(tidy), firm = firm) ?: return keyword?.let { Command.Unclear(q) }
+        // After the keyword, a sentence the rules couldn't split is the model's to read ("open YouTube and
+        // like the first video" would otherwise look for an app called "YouTube and like the first video").
+        if (keyword != null && steps.size == 1 && runsOn(steps[0])) return Command.Unclear(q)
+        return merged(steps, firm = firm)
     }
 
     /** Where one step ends and the next begins: "open YouTube, then search…", "…and play the first one". */
     private val SEPARATOR = Regex("""\s*(?:[,;]|\.(?=\s))\s*(?:and\s+)?(?:then\s+)?(?:after that,?\s+)?|\s+(?:and then|and also|and after that,?|after that,?|and|then)\s+""", I)
     /** Words that start a next step: an argument holding ", then play…" ran on past its own step. */
-    private val NEXT_STEP = Regex(
-        """(?:[,;.]|\b(?:and|then))\s+(?:then\s+)?(?:open|launch|start|search|look|find|play|watch|tap|click|press|select|type|scroll|swipe|go|turn|switch|set|close|show|take|put|listen|pause|mute|enable|disable|increase|decrease|lower|raise|like|subscribe|share)\b""",
-        I,
-    )
+    private val NEXT_STEP = Regex("""(?:[,;.]|\b(?:and|then))\s+(?:(?:then|also|now|after that,?)\s+)*(?:$VERBS)\b""", I)
+    /** The verb of "turn on Bluetooth and Wi-Fi", "hit like and subscribe": said once for both. */
+    private val SHARED_VERB = Regex("""^(?:(?:turn|switch) (?:on|off)|(?:tap|click|press|hit|select)(?: on)?|enable|disable)\b""", I)
     private const val MAX_STEPS = 4
-    /** One command is short; longer is a question, or several commands. */
+    /** One command is short; longer is a question, or several commands. A search or typing may be longer. */
     private const val MAX_STEP_WORDS = 14
+    private const val MAX_LONG_STEP_WORDS = 24
+    private val LONG_STEP = Regex("""^(?:search|type|look up|look for)\b""", I)
     private const val MAX_WORDS = 40
+    private val AND = Regex("""\band\b""", I)
 
     /**
      * [q] as one command, or as several in a row when it runs on ("open YouTube and then search for
      * lofi" opened YouTube alone on the phone). A split counts only when every part is a command, so
      * "search for tom and jerry" stays one search.
      */
-    private fun steps(q: String, sure: Boolean, depth: Int = 0): List<Command>? {
-        val whole = one(q, sure)
+    private fun steps(q: String, sure: Boolean, firm: Boolean, depth: Int = 0): List<Command>? {
+        val whole = one(q, sure, firm)
         if (whole != null && !runsOn(whole)) return listOf(whole)
         if (depth < MAX_STEPS - 1) for (m in SEPARATOR.findAll(q)) {
-            val left = q.substring(0, m.range.first).trim()
-            val right = q.substring(m.range.last + 1).trim()
+            val left = core(q.substring(0, m.range.first))
+            val right = core(q.substring(m.range.last + 1))
             if (left.isEmpty() || right.isEmpty()) continue
-            // Each part of several is a thing to do: "search for lofi and play the first one" searches the app on screen.
-            val first = one(left, sure = true)?.takeIf { !runsOn(it) } ?: continue
-            val rest = steps(right, sure = true, depth + 1) ?: continue
+            // The first part stands on its own ("find the derivative of x squared and then show me the steps"
+            // is a question); the parts after it carry on from it, so a bare "find cats" there is a search.
+            val first = one(left, sure, firm)?.takeIf { !runsOn(it) } ?: continue
+            val rest = steps(right, sure = true, firm = true, depth = depth + 1)
+                ?: SHARED_VERB.find(left)?.takeIf { first is Command.Tap || first is Command.Toggle || first is Command.Torch || first is Command.Switch }
+                    ?.let { verb -> steps("${verb.value} $right", sure = true, firm = true, depth = depth + 1) }
+                ?: continue
             return listOf(first) + rest
         }
         return whole?.let { listOf(it) }
@@ -299,7 +354,8 @@ object Commands {
         is Command.SearchHere -> NEXT_STEP.containsMatchIn(c.query)
         is Command.Play -> NEXT_STEP.containsMatchIn(c.what)
         is Command.Tap -> NEXT_STEP.containsMatchIn(c.target)
-        is Command.Switch -> NEXT_STEP.containsMatchIn(c.what)
+        // "Turn on Bluetooth and Wi-Fi": two switches.
+        is Command.Switch -> NEXT_STEP.containsMatchIn(c.what) || AND.containsMatchIn(c.what)
         is Command.Show -> NEXT_STEP.containsMatchIn(c.what)
         else -> false
     }
@@ -318,8 +374,10 @@ object Commands {
                     s is Command.Play -> Command.SearchIn(prev.name, s.what)
                     else -> null
                 }
-                // YouTube's top result, played the way "play despacito" is: once the results are in.
-                is Command.SearchIn -> if (s is Command.Tap && s.play && TOP.matches(s.target) && YOUTUBE.matches(prev.app)) Command.Play(prev.query) else null
+                // YouTube's top result ("…and play the first one", "…and play it"), played the way "play despacito"
+                // is: once the results are in.
+                is Command.SearchIn ->
+                    if (s is Command.Tap && s.play && (TOP.matches(s.target) || s.target == PLAY_BUTTON) && YOUTUBE.matches(prev.app)) Command.Play(prev.query) else null
                 else -> null
             }
             if (joined != null) out[out.lastIndex] = joined else out += s
@@ -335,9 +393,13 @@ object Commands {
         return all.singleOrNull() ?: Command.Steps(all)
     }
 
-    /** One command, or null. [sure]: a bare "find cats" is a search too (see [Command.SearchHere]). */
-    private fun one(q: String, sure: Boolean): Command? {
-        if (q.isEmpty() || q.split(' ').size > MAX_STEP_WORDS) return null
+    /**
+     * One command, or null. [sure]: a bare "find cats" is a search too (see [Command.SearchHere]).
+     * [firm]: said after the keyword or another step, so "show me X" and "go to X" are things to do.
+     */
+    private fun one(q: String, sure: Boolean, firm: Boolean): Command? {
+        if (q.isEmpty() || q.split(' ').size > (if (LONG_STEP.containsMatchIn(q)) MAX_LONG_STEP_WORDS else MAX_STEP_WORDS)) return null
+        if (NOT_OPEN.containsMatchIn(q)) return null
         when {
             BACK.matches(q) -> return Command.Nav(NavAction.BACK)
             HOME.matches(q) -> return Command.Nav(NavAction.HOME)
@@ -348,28 +410,35 @@ object Commands {
             LOCK.matches(q) -> return Command.Nav(NavAction.LOCK)
         }
         device(q)?.let { return it }
-        CALL.matchEntire(q)?.let { m -> return Command.Cannot(if (m.groupValues[1].isNotEmpty()) "make calls" else "send messages") }
+        CALL.matchEntire(q)?.let { m ->
+            val call = m.groupValues[1].isNotEmpty()
+            if (!NOT_CALL.containsMatchIn(if (call) m.groupValues[1] else m.groupValues[2])) return Command.Cannot(if (call) "make calls" else "send messages")
+        }
         SWITCH_OTHER.firstNotNullOfOrNull { (r, g) -> r.matchEntire(q)?.let { m -> m.groupValues[g.first] to m.groupValues[g.second] } }?.let { (what, state) ->
             if (what.lowercase() !in setOf("it", "this", "that")) return Command.Switch(what.trim(), state.equals("on", ignoreCase = true))
         }
         SCROLL.matchEntire(q)?.let { m ->
             return Command.Scroll(Direction.valueOf(m.groupValues[3].uppercase()))
         }
+        if (SEARCH_BAR.matches(q)) return Command.Tap("the search bar")
         TAP.matchEntire(q)?.let { m ->
             val target = m.groupValues[3].trim()
             // "Press release" is a phrase, not a button.
-            if (target.isNotEmpty() && !target.startsWith("release")) return Command.Tap(target)
+            if (target.isNotEmpty() && !NOT_TAP.containsMatchIn(target) && (target.split(' ').size <= MAX_TAP_WORDS || PLACE.containsMatchIn(target))) return Command.Tap(target)
         }
         PLAY_NTH.matchEntire(q)?.let { m -> return Command.Tap(m.groupValues[1], play = true) }
         // "Play despacito on YouTube" plays it, as "play despacito" does; other apps get the search.
-        PLAY_IN.matchEntire(q)?.let { m ->
-            val (what, app) = m.groupValues[1].trim() to m.groupValues[2].trim()
-            return if (YOUTUBE.matches(app)) Command.Play(what) else Command.SearchIn(app, what)
+        fun playIn(what: String, app: String): Command = if (YOUTUBE.matches(app)) Command.Play(what) else Command.SearchIn(app, what)
+        if (!NOT_WATCH.containsMatchIn(q)) {
+            PLAY_IN.matchEntire(q)?.let { m -> return playIn(m.groupValues[1].trim(), m.groupValues[2].trim()) }
+            PLAY.matchEntire(q)?.let { m ->
+                val what = m.groupValues[1].trim()
+                if (PLAY_IT.matches(what)) return Command.Tap(PLAY_BUTTON, play = true)
+                if (what.isNotEmpty() && !NOT_PLAY.containsMatchIn(what)) return Command.Play(what)
+            }
         }
-        PLAY.matchEntire(q)?.let { m ->
-            val what = m.groupValues[1].trim()
-            if (what.isNotEmpty() && !NOT_PLAY.containsMatchIn(what)) return Command.Play(what)
-        }
+        PLAY_ON_APP.matchEntire(q)?.let { m -> return playIn(m.groupValues[2].trim(), m.groupValues[1].trim()) }
+        SEARCH_AND_PLAY.matchEntire(q)?.let { m -> return Command.Play(m.groupValues[1].trim()) }
         if (!NOT_TYPING.containsMatchIn(q)) TYPE.matchEntire(q)?.let { m ->
             return Command.Type(m.groupValues[1].trim(), m.groupValues[2].trim().ifEmpty { null }, submit = m.groupValues[3].isNotEmpty())
         }
@@ -380,8 +449,7 @@ object Commands {
             SEARCH.matchEntire(q)?.let { m -> return Command.SearchHere(m.groupValues[1].trim(), sure) }
             if (sure) SEARCH_SURE.matchEntire(q)?.let { m -> return Command.SearchHere(m.groupValues[1].trim(), sure = true) }
         }
-        if (sure) SHOW.matchEntire(q)?.let { m -> return Command.Show(m.groupValues[1].trim()) }
-        if (NOT_OPEN.containsMatchIn(q)) return null
+        if (firm) SHOW.matchEntire(q)?.let { m -> return Command.Show(m.groupValues[1].trim()) }
         OPEN.matchEntire(q)?.let { m ->
             val verb = m.groupValues[1].lowercase()
             val name = m.groupValues[4].trim()
@@ -395,8 +463,10 @@ object Commands {
         return null
     }
 
-    /** "Open source software", "open-ended questions": "open" as an adjective. */
-    private val NOT_OPEN = Regex("""^open[- ](?:source|sourced|ended|minded|world|access|mic|house|heart|air|sesame|book exam|secret|question|letter|season|plan office)\b""", I)
+    /** "Open source software", "open-ended questions", "launch date of…": "open" and "launch" as nouns and adjectives. */
+    private val NOT_OPEN = Regex("""^open[- ](?:source|sourced|ended|minded|world|access|mic|house|heart|air|sesame|book exam|secret|question|letter|season|plan office)\b|^launch (?:date|dates|event|price|time|timing|year)\b""", I)
+    /** "Play it": the play button on screen ([Command.Tap] with play), or after a search the top result. */
+    const val PLAY_BUTTON = "play"
     private val QUESTION_WORD = Regex("""\b(which|what|who|whom|whose|why|how|when|where|is|are|was|were)\b""", I)
     private const val MAX_APP_WORDS = 4
 
@@ -405,14 +475,19 @@ object Commands {
         SEARCH_HERE.firstNotNullOfOrNull { it.matchEntire(q) }?.let { return Command.SearchHere(it.groupValues[1].trim(), sure = true) }
         OPEN_SEARCH.matchEntire(q)?.let { m -> return Command.SearchIn(appName(m.groupValues[1]), m.groupValues[2].trim()) }
         APP_SEARCH.matchEntire(q)?.let { m -> return Command.SearchIn(appName(m.groupValues[1]), m.groupValues[2].trim()) }
+        SEARCH_APP_FIRST.matchEntire(q)?.let { m -> return Command.SearchIn(appName(m.groupValues[1]), m.groupValues[2].trim()) }
         SEARCH_APP_FOR.matchEntire(q)?.let { m -> inApp(m.groupValues[1], m.groupValues[2], otherwise = Command.SearchHere(q.substringAfter(' '), sure))?.let { return it } }
         ON_APP_SEARCH.matchEntire(q)?.let { m -> inApp(m.groupValues[1], m.groupValues[2], otherwise = null)?.let { return it } }
+        SEARCH_ON_KNOWN.matchEntire(q)?.let { m ->
+            return Command.SearchIn(appName(m.groupValues[2]), listOf(m.groupValues[1], m.groupValues[3]).filter { it.isNotBlank() }.joinToString(" ").trim())
+        }
         SEARCH_ON.matchEntire(q)?.let { m ->
             // "Search for flights in May", with no app called May, is "search for flights in May" in the app on
             // screen, as a bare "search for…" is; "find hotels in Paris" is a question, unless said as a command.
             val verb = m.groupValues[1].lowercase()
             val all = Command.SearchHere(m.groupValues[2].removePrefix("for ").trim(), sure)
-            inApp(m.groupValues[4], m.groupValues[3], otherwise = all.takeIf { sure || verb.startsWith("search") })?.let { return it }
+            val searching = verb.startsWith("search") || (sure && (verb.startsWith("find") || verb.startsWith("look")))
+            inApp(m.groupValues[4], m.groupValues[3], otherwise = all.takeIf { searching })?.let { return it }
         }
         return null
     }
@@ -423,7 +498,7 @@ object Commands {
      */
     private fun inApp(app: String, query: String, otherwise: Command?): Command? {
         val name = appName(app)
-        if (name.isEmpty() || name.split(' ').size > 3) return null
+        if (name.isEmpty() || name.split(' ').size > 3 || NOT_APP.matches(name)) return null
         return if (KNOWN.matches(name)) Command.SearchIn(name, query.trim()) else Command.SearchIn(name, query.trim(), sure = false, otherwise = otherwise)
     }
 
