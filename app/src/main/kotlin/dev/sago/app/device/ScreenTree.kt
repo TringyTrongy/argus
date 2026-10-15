@@ -79,13 +79,17 @@ class Screen(val app: String, val pkg: String, val windowId: Int, val elements: 
     }
 
     /** The search field: a text box about searching, else the screen's only text box, else a search button. */
-    fun searchField(): Element? {
-        val fields = elements.filter { it.editable }
-        return fields.firstOrNull { it.label.contains("search", ignoreCase = true) || it.node.id?.contains("search") == true }
-            ?: fields.singleOrNull()
-            ?: elements.firstOrNull { it.clickable && it.node.id?.let(SEARCH_ID::containsMatchIn) == true }
-            ?: elements.filter { it.clickable && it.label.contains("search", ignoreCase = true) && !it.label.contains("voice", ignoreCase = true) }.minByOrNull { it.label.length }
-    }
+    fun searchField(): Element? = searchBox() ?: elements.singleOrNull { it.editable } ?: searchButton()
+
+    /**
+     * A text box for searching, and only that: in a chat the only text box is the message, and "search
+     * for cats" must not send "cats".
+     */
+    fun searchBox(): Element? = elements.firstOrNull { it.editable && (it.label.contains("search", ignoreCase = true) || it.node.id?.contains("search") == true) }
+
+    /** A button that opens the search ("Search", the magnifier), not voice search. */
+    fun searchButton(): Element? = elements.firstOrNull { it.clickable && !it.editable && it.node.id?.let(SEARCH_ID::containsMatchIn) == true }
+        ?: elements.filter { it.clickable && !it.editable && it.label.contains("search", ignoreCase = true) && !it.label.contains("voice", ignoreCase = true) }.minByOrNull { it.label.length }
 
     companion object {
         const val OUTLINE_CHARS = 3000

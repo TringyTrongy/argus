@@ -27,10 +27,28 @@ class Apps(private val context: Context) {
 
     fun find(name: String): App? = Match.best(name, installed(), threshold = 78) { it.label }
 
-    /** Opens [app] in a task of its own, or brings it back where the user left it. */
-    fun launch(app: App): Boolean = start(
+    /** The app with package [pkg], launcher icon or not. */
+    fun of(pkg: String): App? = installed().firstOrNull { it.component.packageName == pkg } ?: runCatching {
+        val pm = context.packageManager
+        App(pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString(), ComponentName(pkg, ""))
+    }.getOrNull()
+
+    /**
+     * The home screen app: on it the user is in no app. The default one only: Settings is a home app too
+     * (its fallback for when there is none), and "search here" in Settings got "Which app?" on the phone.
+     */
+    fun launchers(): Set<String> {
+        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        val pm = context.packageManager
+        pm.resolveActivity(home, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()))
+            ?.activityInfo?.packageName?.takeIf { it != "android" }?.let { return setOf(it) }
+        return pm.queryIntentActivities(home, PackageManager.ResolveInfoFlags.of(0)).mapTo(HashSet()) { it.activityInfo.packageName } - SETTINGS
+    }
+
+    /** Opens [app] in a task of its own, or brings it back where the user left it; [fresh]: at its start page. */
+    fun launch(app: App, fresh: Boolean = false): Boolean = start(
         Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(app.component)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED),
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or if (fresh) Intent.FLAG_ACTIVITY_CLEAR_TASK else Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED),
     )
 
     /** The Settings action for a page of the Settings app: "Wi-Fi settings", "Bluetooth". Null when [name] isn't one. */
@@ -51,16 +69,20 @@ class Apps(private val context: Context) {
      * (its own network use, as when the user types it there); Sago sends nothing anywhere.
      */
     fun search(app: App, query: String): Boolean {
-        val pkg = app.component.packageName
-        val intent = when (pkg) {
-            YOUTUBE -> Intent(Intent.ACTION_SEARCH).setPackage(pkg).putExtra(SearchManager.QUERY, query)
-            MAPS -> Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(query))).setPackage(pkg)
-            PLAY -> Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=" + Uri.encode(query))).setPackage(pkg)
-            SPOTIFY -> Intent(Intent.ACTION_VIEW, Uri.parse("spotify:search:" + Uri.encode(query))).setPackage(pkg)
-            else -> Intent(Intent.ACTION_SEARCH).setPackage(pkg).putExtra(SearchManager.QUERY, query)
-        }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val intent = searchIntent(app.component.packageName, query)
         return intent.resolveActivity(context.packageManager) != null && start(intent)
     }
+
+    /** [app] takes a search from Sago directly; otherwise only its search box on screen will do. */
+    fun canSearch(app: App): Boolean = searchIntent(app.component.packageName, "").resolveActivity(context.packageManager) != null
+
+    private fun searchIntent(pkg: String, query: String): Intent = when (pkg) {
+        YOUTUBE -> Intent(Intent.ACTION_SEARCH).setPackage(pkg).putExtra(SearchManager.QUERY, query)
+        MAPS -> Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(query))).setPackage(pkg)
+        PLAY -> Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=" + Uri.encode(query))).setPackage(pkg)
+        SPOTIFY -> Intent(Intent.ACTION_VIEW, Uri.parse("spotify:search:" + Uri.encode(query))).setPackage(pkg)
+        else -> Intent(Intent.ACTION_SEARCH).setPackage(pkg).putExtra(SearchManager.QUERY, query)
+    }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
     private fun start(intent: Intent): Boolean = runCatching { context.startActivity(intent) }
         .onFailure { android.util.Log.w("Sago", "Could not open $intent", it) }
@@ -72,6 +94,7 @@ class Apps(private val context: Context) {
         const val MAPS = "com.google.android.apps.maps"
         const val PLAY = "com.android.vending"
         const val SPOTIFY = "com.spotify.music"
+        const val SETTINGS = "com.android.settings"
 
         val PAGES = linkedMapOf(
             "wifi|wi fi|wireless|internet|network" to Settings.ACTION_WIFI_SETTINGS,

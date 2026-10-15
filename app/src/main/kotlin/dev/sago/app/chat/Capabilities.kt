@@ -16,7 +16,8 @@ object Capabilities {
         if (!ASKS.matches(Commands.core(question).trimEnd('.', '?', '!'))) return null
         val screen = if (screenControl) "read your screen and tap, type or scroll there, " else ""
         return "I answer questions, and look up fresh things like weather, news and prices. " +
-            "On your phone I can open apps, ${screen}play videos, set timers, alarms and reminders, and switch the flashlight, volume, Wi-Fi and Bluetooth." +
+            "On your phone I can open apps and search in them, ${screen}play videos, set timers, alarms and reminders, and switch the flashlight, volume, Wi-Fi and Bluetooth. " +
+            "Start with \"${Commands.KEYWORD}\" when you want something done on the phone rather than answered." +
             if (screenControl) "" else " Turn on screen control in my settings and I can tap and scroll for you too."
     }
 }

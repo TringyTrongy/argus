@@ -5,6 +5,7 @@ import android.content.Intent
 import android.util.Log
 import dev.sago.app.device.Apps
 import dev.sago.app.device.Command
+import dev.sago.app.device.Commands
 import dev.sago.app.device.Direction
 import dev.sago.app.device.Element
 import dev.sago.app.device.Match
@@ -31,8 +32,14 @@ class Actions(
     private val apps: Apps,
     /** Asks the model which numbered element of [outline] the user meant by [said]; null if none. */
     private val pick: suspend (said: String, outline: String) -> Int?,
+    /** Asks the model to put [said] as plain commands, one a line ([screen]: what is on it); null if it can't. */
+    private val rewrite: suspend (said: String, screen: String?) -> String?,
+    /** The package of the app the assist overlay opened over, while the overlay shows. */
+    private val overlayApp: () -> String?,
 ) {
     private val phone = Phone(context)
+    /** The app Sago last opened or searched in, and when: where "search for cats" goes without screen control. */
+    @Volatile private var recent: Pair<Apps.App, Long>? = null
     private val _leave = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     /** Sago is about to act on the screen: the overlay gets out of the way so the user sees it happen. */
     val leave: SharedFlow<Unit> = _leave.asSharedFlow()
@@ -42,7 +49,11 @@ class Actions(
         val t0 = System.nanoTime()
         val reply = when (command) {
             is Command.Open -> open(command, said)
-            is Command.SearchIn -> searchIn(command)
+            is Command.SearchIn -> searchIn(command, said)
+            is Command.SearchHere -> searchHere(command)
+            is Command.Steps -> steps(command.steps, said)
+            is Command.Unclear -> unclear(command.text, said)
+            is Command.Show -> show(command, said)
             is Command.Tap -> tap(command.target, said, if (command.play) "Playing" else "Tapped") ?: "I couldn't find ${command.target} on the screen."
             is Command.Play -> play(command)
             // A reminder is an alarm at that minute, not a timer: the OnePlus clock shows a timer's label as
@@ -93,19 +104,205 @@ class Actions(
         }
         withContext(Dispatchers.IO) { apps.find(c.name) }?.let { app ->
             leaveScreen(wait = false)
-            return if (apps.launch(app)) "Opening ${app.label}." else "I couldn't open ${app.label}."
+            if (!apps.launch(app)) return "I couldn't open ${app.label}."
+            remember(app)
+            return "Opening ${app.label}."
         }
         // Not an app: maybe something on screen ("open the menu", "open the first video").
         if (ScreenControl.on) tap(c.name, said)?.let { return it }
         return if (c.strict) "I couldn't find an app called ${c.name}." else null
     }
 
-    private suspend fun searchIn(c: Command.SearchIn): String {
-        val app = withContext(Dispatchers.IO) { apps.find(c.app) } ?: return "I couldn't find ${c.app} on your phone."
+    private suspend fun searchIn(c: Command.SearchIn, said: String): String? {
+        // "Find hotels in Paris": no app called Paris, so a question for the model, or a search of the app on screen.
+        val app = withContext(Dispatchers.IO) { apps.find(c.app) }
+            ?: return if (c.sure) "I couldn't find ${c.app} on your phone." else c.otherwise?.let { run(it, said) }
+        if (search(app, c.query, sure = true)) return "Searching ${app.label} for ${c.query}."
         leaveScreen(wait = false)
-        if (apps.search(app, c.query)) return "Searching ${app.label} for ${c.query}."
-        return if (apps.launch(app)) "Opening ${app.label}. It didn't take a search from me, so you'll need to type ${c.query} there."
-        else "I couldn't open ${app.label}."
+        if (!apps.launch(app)) return "I couldn't open ${app.label}."
+        remember(app)
+        return "Opening ${app.label}. I couldn't find its search, so you'll need to type ${c.query} there."
+    }
+
+    /**
+     * "Search for cats" in the app on screen. Said with "here" (or the keyword, or after another step) it
+     * is a search for certain; said bare, only when an app that can search is on screen: on the home
+     * screen it is a question, and the model answers it from the web as before.
+     */
+    private suspend fun searchHere(c: Command.SearchHere): String? {
+        val app = here() ?: return if (c.sure) "Which app should I search in? Open one first, or say \"search YouTube for ${c.query}\"." else null
+        if (search(app, c.query, c.sure)) return "Searching ${app.label} for ${c.query}."
+        return if (c.sure) "I couldn't find a search box in ${app.label}." else null
+    }
+
+    /**
+     * Searches [app] for [query]: through its own search link when it has one (straight to the results),
+     * else in its search box on screen, as the user would. [sure]: the user asked for this app's search,
+     * so a page without one is left for the app's start page. False when nothing worked.
+     */
+    private suspend fun search(app: Apps.App, query: String, sure: Boolean): Boolean {
+        if (apps.canSearch(app)) {
+            leaveScreen(wait = false)
+            if (apps.search(app, query)) {
+                remember(app)
+                return true
+            }
+        }
+        if (!ScreenControl.on) return false
+        val pkg = app.component.packageName
+        if (readScreen()?.pkg != pkg) {
+            if (app.component.className.isEmpty()) return false
+            leaveScreen(wait = false)
+            if (!apps.launch(app)) return false
+            settle(pkg)
+        }
+        remember(app)
+        searchOnScreen()?.let { return typeSearch(it, query) }
+        // Back where the user left it, on a page with no search (Settings came back on Developer options on
+        // the phone): its start page has one.
+        if (!sure || app.component.className.isEmpty()) return false
+        leaveScreen(wait = false)
+        if (!apps.launch(app, fresh = true)) return false
+        settle(pkg)
+        return searchOnScreen()?.let { typeSearch(it, query) } == true
+    }
+
+    /**
+     * The app's own search box, opened from its search button if need be. Only a box about searching:
+     * in a chat the only text box is the message, and "search for cats" must not send "cats".
+     */
+    private suspend fun searchOnScreen(): Pair<Screen, Element>? {
+        val screen = readScreen() ?: return null
+        // Touched first even when it is a text box already: Settings' box on the phone took "battery" untouched,
+        // and clicked, but searched only once touched, when it moves to the top as a new box.
+        val target = screen.searchBox() ?: screen.searchButton() ?: return null
+        leaveScreen(wait = true)
+        if (!ScreenControl.tap(target, finger = true)) return null
+        delay(LEAVE_MS)
+        return withTimeoutOrNull(FIELD_WAIT_MS) {
+            var found: Pair<Screen, Element>? = null
+            while (found == null) {
+                found = readScreen(leave = false)?.let { s -> s.searchBox()?.let { s to it } }
+                if (found == null) delay(POLL_MS)
+            }
+            found
+        }
+    }
+
+    /** Types [query] where the touch put the cursor (the search box as it opened), else in the box found. */
+    private suspend fun typeSearch(at: Pair<Screen, Element>, query: String): Boolean {
+        leaveScreen(wait = true)
+        return ScreenControl.type(at.first, query, at.second, submit = true, focusFirst = true)
+    }
+
+    /**
+     * The app the user is in: the one the overlay opened over, else what screen control sees, else one
+     * Sago opened a few minutes ago. Null on the home screen and in Sago itself.
+     */
+    private suspend fun here(): Apps.App? {
+        val pkg = overlayApp() ?: if (ScreenControl.on) readScreen()?.pkg else null
+        if (pkg == null) return recent?.takeIf { android.os.SystemClock.elapsedRealtime() - it.second < RECENT_APP_MS }?.first
+        val home = withContext(Dispatchers.IO) { apps.launchers() }
+        if (pkg == context.packageName || pkg == SYSTEM_UI || pkg in home) return null
+        return withContext(Dispatchers.IO) { apps.of(pkg) }
+    }
+
+    private fun remember(app: Apps.App) {
+        recent = app to android.os.SystemClock.elapsedRealtime()
+    }
+
+    /**
+     * Several things in a row, each once the screen has settled from the one before ("open Settings and
+     * turn on Bluetooth"); stops at the first that fails. Null when the first wasn't a command after all.
+     */
+    private suspend fun steps(steps: List<Command>, said: String): String? {
+        val replies = ArrayList<String>()
+        for ((i, step) in steps.withIndex()) {
+            if (i > 0) when (val before = steps[i - 1]) {
+                is Command.Open, is Command.Play -> settle(recent?.first?.component?.packageName)
+                is Command.SearchIn -> settle(recent?.first?.component?.packageName, showing = before.query)
+                is Command.SearchHere -> settle(recent?.first?.component?.packageName, showing = before.query)
+                else -> settle()
+            }
+            // "Go to bed and set an alarm for 6": no app called bed; the alarm is still set.
+            val reply = run(step, said) ?: if (i == 0) return null else continue
+            replies += reply
+            if (FAILED.containsMatchIn(reply)) break
+        }
+        return replies.joinToString(" ")
+    }
+
+    /**
+     * Waits for the screen to come to rest after a step: [pkg] in front when one was opened, [showing] on
+     * it when it was a search, and the same twice running, so a list still filling in isn't tapped.
+     */
+    private suspend fun settle(pkg: String? = null, showing: String? = null) {
+        if (!ScreenControl.on) {
+            delay(STEP_GAP_MS)
+            return
+        }
+        withTimeoutOrNull(SETTLE_MS) {
+            var last: String? = null
+            while (true) {
+                delay(POLL_MS)
+                val s = readScreen(leave = false) ?: continue
+                if (pkg != null && s.pkg != pkg) continue
+                if (showing != null && s.elements.none { it.label.contains(showing, ignoreCase = true) }) continue
+                // Labels of the first few items: a playing preview's clock changes, the list doesn't.
+                val now = "${s.pkg} ${s.elements.size} " + s.elements.filter { it.clickable }.take(6).joinToString("|") { it.label.take(30) }
+                if (now == last) break
+                last = now
+            }
+        }
+    }
+
+    /**
+     * "Show me my subscriptions": a settings page or app by that name, else the thing on screen by that
+     * name (YouTube's Subscriptions tab), else a search for it in the app on screen.
+     */
+    private suspend fun show(c: Command.Show, said: String): String? {
+        if (apps.settingsPage(c.what) != null || withContext(Dispatchers.IO) { apps.find(c.what) } != null) return open(Command.Open(c.what, strict = true), said)
+        if (ScreenControl.on) readScreen()?.let { screen ->
+            Match.best(c.what, screen.elements.filter { it.clickable }, threshold = SHOW_MATCH) { it.label }?.let { e ->
+                leaveScreen(wait = true)
+                val name = spoken(e.label)
+                return if (ScreenControl.tap(e)) "Here's $name." else "I couldn't tap $name."
+            }
+        }
+        return searchHere(Command.SearchHere(c.what, sure = true))
+    }
+
+    /**
+     * After the keyword, words no rule knows ("like this video"): the model puts them as plain commands
+     * ("tap like"), which the rules then read and carry out. Never an answer or a web search.
+     */
+    private suspend fun unclear(text: String, said: String): String {
+        val keyword = Commands.KEYWORD
+        val cannot = "I don't know how to do that on the phone yet."
+        if (text.isBlank()) return "Say what to do after \"$keyword\", like \"$keyword, search YouTube for lofi songs\"."
+        // "What is this" has nothing to do; the model, asked anyway, came back with "tap what is this".
+        if (Commands.asks(text)) return "That's a question, so I can't do it on the phone. Ask it without \"$keyword\"."
+        val screen = if (ScreenControl.on) readScreen() else null
+        val lines = rewrite(text, screen?.let { "${it.app}\n${it.outline(limit = REWRITE_OUTLINE_CHARS)}" }).orEmpty()
+            .lines().map { it.trim().trimStart('-', '*', '•').trim().trimEnd('.') }.filter { it.isNotEmpty() }
+        val steps = lines.mapNotNull { Commands.parse(it, sure = true) }
+            .flatMap { (it as? Command.Steps)?.steps ?: listOf(it) }
+            .filter { it !is Command.Unclear && allowed(it, text) }
+            .take(MAX_REWRITTEN_STEPS)
+            // A first tap the model made up must be on the screen now, found by name or place, not guessed again.
+            .let { s -> if (s.firstOrNull().let { it is Command.Tap && !onScreen(it.target, screen) }) s.drop(1) else s }
+        Log.i(TAG, "Keyword request \"$text\" rewritten as $lines: $steps")
+        if (steps.isEmpty()) return cannot
+        return steps(steps, said) ?: cannot
+    }
+
+    private fun onScreen(target: String, screen: Screen?): Boolean =
+        screen != null && (screen.nth(target) != null || Match.best(target, screen.elements.filter { it.clickable }) { it.label } != null)
+
+    /** A tap the model came up with that buys, sends or deletes happens only if the user said that word. */
+    private fun allowed(c: Command, said: String): Boolean {
+        val target = (c as? Command.Tap)?.target ?: return true
+        return RISKY.findAll(target).all { said.contains(it.value, ignoreCase = true) }
     }
 
     /** Taps the element the user named; null if there is none like it. */
@@ -133,6 +330,7 @@ class Actions(
         val app = withContext(Dispatchers.IO) { apps.find("YouTube") } ?: return "I couldn't find YouTube on your phone."
         leaveScreen(wait = false)
         if (!apps.search(app, c.what)) return "I couldn't search YouTube for ${c.what}."
+        remember(app)
         if (!ScreenControl.on) return "Here's ${c.what} on YouTube."
         // The results take a moment to come in; then the top video is the first big item in the list.
         val first = withTimeoutOrNull(PLAY_WAIT_MS) {
@@ -314,6 +512,22 @@ class Actions(
         /** How long YouTube's search results may take to show before Sago leaves them to the user. */
         const val PLAY_WAIT_MS = 5000L
         const val FIELD_WAIT_MS = 2000L
+        /** Without screen control, an app Sago opened this recently is taken to be the one on screen. */
+        const val RECENT_APP_MS = 5 * 60_000L
+        const val SYSTEM_UI = "com.android.systemui"
+        /** Between steps without screen control to watch: an app takes about this long to open. */
+        const val STEP_GAP_MS = 1500L
+        /** The longest a step waits for the screen to settle from the one before. */
+        const val SETTLE_MS = 4000L
+        /** Replies that mean a step didn't happen: the steps after it would act on the wrong screen. */
+        val FAILED = Regex("""^(I couldn't|I can't|I don't know|To tap and scroll|Which app)""")
+        /** What the model sees of the screen when rewriting a keyword request: enough to name what to tap. */
+        const val REWRITE_OUTLINE_CHARS = 1500
+        const val MAX_REWRITTEN_STEPS = 4
+        /** "Show me X" taps a thing on screen only when its name is close to X; else it searches for X. */
+        const val SHOW_MATCH = 80
+        /** Taps that buy, send or delete: the model may suggest them only when the user said the word. */
+        val RISKY = Regex("""\b(buy|pay|purchase|order|checkout|send|post|publish|delete|remove|uninstall|confirm|transfer|unsubscribe|block|report|sign out|log out)\b""", RegexOption.IGNORE_CASE)
         val SEPARATORS = Regex("[·•|–—]")
         /** Emoji and brackets in titles ("1 A.M Study Session 📚 [lofi hip hop]"): the voice reads emoji out by name. */
         val UNSPOKEN = Regex("""[\p{So}\p{Sk}\x{FE0F}\x{200D}\[\]{}]""")

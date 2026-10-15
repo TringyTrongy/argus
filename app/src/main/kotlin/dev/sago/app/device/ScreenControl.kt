@@ -110,8 +110,10 @@ object ScreenControl {
      * Taps [e]: through accessibility on it or the nearest tappable thing holding it, else a touch at
      * its centre. [at]: one labelled part inside it, touched where it is.
      */
-    suspend fun tap(e: Element, at: UiNode? = null): Boolean {
+    suspend fun tap(e: Element, at: UiNode? = null, finger: Boolean = false): Boolean {
         if (at != null) return touch((at.left + at.right) / 2f, (at.top + at.bottom) / 2f)
+        // A touch, as a finger makes: Settings' search box opens its search only for one, not for a click.
+        if (finger) return touch((e.node.left + e.node.right) / 2f, (e.node.top + e.node.bottom) / 2f)
         var n: AccessibilityNodeInfo? = e.node.handle as? AccessibilityNodeInfo
         var up = 0
         while (n != null && up < 6) {
@@ -147,11 +149,16 @@ object ScreenControl {
         }
     }
 
-    /** Puts [text] in [field] (or the focused or first text field) and, if [submit], presses the keyboard's action key. */
-    fun type(screen: Screen, text: String, field: Element?, submit: Boolean): Boolean {
+    /**
+     * Puts [text] in [field] (or the focused or first text field) and, if [submit], presses the keyboard's
+     * action key. [focusFirst]: the focused field before [field], for a box that a touch just opened.
+     */
+    fun type(screen: Screen, text: String, field: Element?, submit: Boolean, focusFirst: Boolean = false): Boolean {
         val service = SagoAccessibilityService.instance ?: return false
-        val target = (field?.node?.handle as? AccessibilityNodeInfo)?.takeIf { it.isEditable }
-            ?: service.rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable && it.packageName?.toString() == screen.pkg }
+        val focused = service.rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable && it.packageName?.toString() == screen.pkg }
+        val target = focused?.takeIf { focusFirst }
+            ?: (field?.node?.handle as? AccessibilityNodeInfo)?.takeIf { it.isEditable }
+            ?: focused
             ?: screen.elements.firstOrNull { it.editable }?.node?.handle as? AccessibilityNodeInfo
             ?: return false
         target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)

@@ -39,7 +39,8 @@ import java.util.UUID
  * What the user is looking at when they asked: from the assist overlay, or read by screen control.
  * Stays on the phone. [asked]: the question is about the screen (not just asked over it).
  */
-class ScreenContext(val screenshot: Bitmap?, val text: String?, val asked: Boolean = false)
+/** [pkg]: the app on screen, when known: where "search for cats" searches. */
+class ScreenContext(val screenshot: Bitmap?, val text: String?, val asked: Boolean = false, val pkg: String? = null)
 
 /** What Sago is doing right now. The voice states (listening, speaking) arrive in Milestone 3. */
 enum class Activity { IDLE, THINKING }
@@ -94,7 +95,7 @@ class Assistant(
     private val debuggable = context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
 
     /** Opening apps, and tapping, scrolling and typing on the screen. */
-    val actions = Actions(context, dev.sago.app.device.Apps(context), ::pickElement)
+    val actions = Actions(context, dev.sago.app.device.Apps(context), ::pickElement, ::rewriteCommand) { assistScreen?.pkg }
 
     /** The assist overlay's capture of the app it opened over, while it shows; for questions about the screen. */
     @Volatile var assistScreen: ScreenContext? = null
@@ -146,6 +147,8 @@ class Assistant(
                 // Things to do rather than questions ("open YouTube", "tap Subscribe"): no model needed,
                 // except to pick among things on screen, so this comes before waiting for one.
                 val done = command?.let { actions.run(it, text.trim()) }
+                    // Said with the keyword: a thing to do on the phone, never one for the model to answer.
+                    ?: (if (dev.sago.app.device.Commands.keyworded(text)) "I couldn't do that on the phone." else null)
                     ?: if (image == null && screen == null) Clock.answer(text) ?: Capabilities.answer(text, dev.sago.app.device.ScreenControl.on) else null
                 if (done != null) {
                     store.updateTurn(reply.id) { it.copy(text = done) }
@@ -451,6 +454,26 @@ class Assistant(
     }
 
     /**
+     * A request said with the keyword that no rule knows ("like this video"), put as plain commands the
+     * rules do know ("tap like"), one a line: a short greedy answer from a throwaway conversation.
+     */
+    private suspend fun rewriteCommand(said: String, screen: String?): String? {
+        awaitModel()
+        if (engine.state.value !is EngineState.Ready) return null
+        val t0 = System.nanoTime()
+        val answer = runCatching {
+            engine.run { e ->
+                dropChat()
+                e.newChat(ChatSpec(systemPrompt = REWRITE_PROMPT, maxOutputTokens = REWRITE_MAX_TOKENS)).use { c ->
+                    c.send(listOf(Part.Text(screen?.let { "On the screen now:\n$it\n\n" }.orEmpty() + "Request: $said"))).text
+                }
+            }
+        }.onFailure { Log.w(TAG, "Could not rewrite a request as commands", it) }.getOrNull()
+        Log.i(TAG, "Rewrote \"$said\" as \"${answer?.replace('\n', '|')}\" (%.0f ms)".format((System.nanoTime() - t0) / 1e6))
+        return answer
+    }
+
+    /**
      * Development builds: [prompt] in a fresh, greedy conversation (no history), logging the text
      * exactly as streamed, piece by piece, and joined. For checking what the model writes against
      * what reaches the screen and the voice.
@@ -662,6 +685,16 @@ class Assistant(
         const val PICK_PROMPT = "You match what the user said to one element on their phone's screen. The elements are listed top to bottom, " +
             "some with the app's name for them in brackets. \"The second video\" means the second element that is a video, counting only those. " +
             "Reply with that element's number only, or 0 if none fits."
+        /** Only forms the rules in Commands read; "none" when the phone can't do it. */
+        const val REWRITE_PROMPT = "You turn a request to a phone assistant into commands it can carry out on the phone. " +
+            "Reply with the commands only, one per line, each in one of these forms:\n" +
+            "open <app>\nsearch <app> for <words>\nsearch here for <words>\nplay <song or video>\ntap <name of something on the screen>\n" +
+            "type <text>\nscroll down\nscroll up\ngo back\ngo home\n" +
+            "Use the names the screen shows for things to tap. A question is not a request: reply none. If none of these can do it, reply: none\n\n" +
+            "Request: like this video\ntap like\n\nRequest: find a chill playlist on Spotify and play it\nsearch spotify for chill playlist\ntap the first result\n\n" +
+            // On the phone "what is this" came back as "search here for what is this".
+            "Request: what is this\nnone\n\nRequest: call my brother\nnone"
+        const val REWRITE_MAX_TOKENS = 48
 
         /** One argument only: small models pass single-argument calls far more reliably (research §7). */
         /** One argument, a number from the result list: easier for a small model than a URL. */

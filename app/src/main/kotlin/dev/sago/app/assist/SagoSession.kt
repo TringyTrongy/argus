@@ -62,6 +62,8 @@ class SagoSession(context: Context) : VoiceInteractionSession(context), Lifecycl
     @Volatile private var leaving = false
     private var leaveJob: kotlinx.coroutines.Job? = null
     @Volatile private var screenText: String? = null
+    /** The app the overlay opened over: where "search for cats" searches. */
+    @Volatile private var screenApp: String? = null
     private val screenAttached = mutableStateOf(false)
     /** Conversation length when the overlay opened; the overlay shows only what happens after. */
     private val startTurns = mutableStateOf(0)
@@ -107,6 +109,7 @@ class SagoSession(context: Context) : VoiceInteractionSession(context), Lifecycl
         }
         screenshot = null
         screenText = null
+        screenApp = null
         screenAttached.value = false
         startTurns.value = g.store.current.value.turns.size
         val sent = AtomicBoolean(false)
@@ -114,7 +117,7 @@ class SagoSession(context: Context) : VoiceInteractionSession(context), Lifecycl
             // "Hey Sago" comes over whatever is on screen, rarely about it: the capture is kept for a
             // question that turns out to be ("what's this?"), not sent with every first question.
             if (sent.get() || fromWake) return@provider null
-            ScreenContext(screenshot, screenText).takeIf { it.screenshot != null || it.text != null }?.also { sent.set(true) }
+            ScreenContext(screenshot, screenText, pkg = screenApp).takeIf { it.screenshot != null || it.text != null }?.also { sent.set(true) }
         }
         g.voice.screenContext = provider
         vm.screenContext = provider
@@ -136,6 +139,7 @@ class SagoSession(context: Context) : VoiceInteractionSession(context), Lifecycl
 
     override fun onHandleAssist(state: AssistState) {
         screenText = ScreenText.from(state.assistStructure) ?: screenText
+        screenApp = state.assistStructure?.activityComponent?.packageName ?: screenApp
         captured()
     }
 
@@ -145,10 +149,10 @@ class SagoSession(context: Context) : VoiceInteractionSession(context), Lifecycl
     }
 
     private fun captured() {
-        val has = screenshot != null || screenText != null
+        val has = screenshot != null || screenText != null || screenApp != null
         // The chip says the screen goes with the question; after "Hey Sago" it goes only if asked about.
-        screenAttached.value = has && !fromWake
-        g.assistant.assistScreen = if (has) ScreenContext(screenshot, screenText) else null
+        screenAttached.value = (screenshot != null || screenText != null) && !fromWake
+        g.assistant.assistScreen = if (has) ScreenContext(screenshot, screenText, pkg = screenApp) else null
     }
 
     override fun onHide() {
