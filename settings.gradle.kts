@@ -17,4 +17,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "Sago"
-include(":core", ":bench", ":app")
+include(":core", ":bench", ":app", ":realsense")

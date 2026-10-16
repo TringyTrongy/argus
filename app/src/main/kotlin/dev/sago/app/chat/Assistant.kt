@@ -22,6 +22,7 @@ import dev.sago.app.net.FreshnessRouter
 import dev.sago.app.net.Route
 import dev.sago.app.net.SearchService
 import dev.sago.app.voice.ControlMode
+import dev.sago.realsense.RealSense
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -56,6 +57,8 @@ class Assistant(
     private val store: ConversationStore,
     private val search: SearchService,
     private val scope: CoroutineScope,
+    /** The RealSense depth camera, for "what's in front of me". */
+    private val realSense: RealSense,
 ) {
     private val _activity = MutableStateFlow(Activity.IDLE)
     val activity: StateFlow<Activity> = _activity.asStateFlow()
@@ -101,41 +104,52 @@ class Assistant(
     /** The assist overlay's capture of the app it opened over, while it shows; for questions about the screen. */
     @Volatile var assistScreen: ScreenContext? = null
 
-    /** One still from the back camera, for "what's in front of me". */
-    private val camera = dev.sago.app.device.CameraShot(context)
-
-    /** A half of a camera picture, saved, and what to call it ("top half (farther away)"). */
-    class Half(val file: File, val name: String)
-
-    /** The latest camera picture's two halves, as close-ups beside the whole. */
-    @Volatile private var lookHalves: Pair<Half, Half>? = null
+    /** The latest camera picture, what the depth camera measured in it, and when: for "tell me more" about it. */
+    private class Look(val at: Long, val file: File, val measured: String?)
+    @Volatile private var lastLook: Look? = null
 
     /**
-     * [photo] cut in two along its long side: top and bottom when it is upright (the top is usually
-     * farther away, so near and far come with it), left and right when it is on its side.
+     * What the depth camera measured, said by Sago itself and not by the model: given the distances on a
+     * 3x3 grid, the model put the wall's (1.4 m) on the monitor in front of it (0.7 m), and for someone who
+     * can't see, a wrong distance is worse than none. Straight ahead is the nearest real surface in the
+     * middle of the picture (its 10th percentile): the typical distance there said "about 3 metres" for the
+     * wall behind a person 0.6 m from the camera. A side is named when something there, at the camera's
+     * height, is much closer. The bottom row is left out: from a camera at chest height it is the floor.
+     * Null when nothing was measured.
      */
-    private suspend fun halves(photo: Bitmap): Pair<Half, Half> {
-        val w = photo.width
-        val h = photo.height
-        // A tenth of overlap, so a thing on the line is whole in one of them.
-        return if (h >= w) {
-            val cut = h * 11 / 20
-            Half(saveImage(Bitmap.createBitmap(photo, 0, 0, w, cut)), "top half (farther away)") to
-                Half(saveImage(Bitmap.createBitmap(photo, 0, h - cut, w, cut)), "bottom half (nearer)")
-        } else {
-            val cut = w * 11 / 20
-            Half(saveImage(Bitmap.createBitmap(photo, 0, 0, cut, h)), "left half") to
-                Half(saveImage(Bitmap.createBitmap(photo, w - cut, 0, cut, h)), "right half")
-        }
+    private fun measured(still: RealSense.Still): String? {
+        val ahead = still.nearest[4]
+        val said = mutableListOf<String>()
+        // Darkness is measured too: asked to judge it, the model called a clear picture (86 of 255) too dark.
+        if (brightness(still.picture) < DARK_LUMA) said += DARK_NOTICE
+        if (ahead > 0f) said += "The nearest thing straight ahead is ${spokenDistance(ahead)} away."
+        listOf("on your left" to still.nearest[3], "on your right" to still.nearest[5])
+            .filter { (_, d) -> d > 0f && d < CLOSE_SIDE_M && (ahead <= 0f || d < ahead * CLOSER_BY) }
+            .minByOrNull { it.second }
+            ?.let { (side, d) -> said += "Something $side is closer, ${spokenDistance(d)} away." }
+        return said.joinToString(" ").ifEmpty { null }
     }
 
-    /** Development builds: a photo to describe in place of the camera's next picture, for testing on known scenes. */
-    @Volatile var debugPhoto: File? = null
+    /** The picture's mean brightness, 0-255, from an 80x60 sample of its pixels. */
+    private fun brightness(picture: Bitmap): Int {
+        var sum = 0L
+        var n = 0
+        for (y in 0 until 60) for (x in 0 until 80) {
+            val p = picture.getPixel(x * picture.width / 80, y * picture.height / 60)
+            sum += (299 * ((p shr 16) and 0xFF) + 587 * ((p shr 8) and 0xFF) + 114 * (p and 0xFF)) / 1000
+            n++
+        }
+        return (sum / n).toInt()
+    }
 
-    /** The latest camera picture and when, for "tell me more" about it. */
-    @Volatile private var lastLook: Pair<Long, File>? = null
+    /** "about 70 centimetres", "about 1.4 metres", "about 1 metre", "about 4 metres". */
+    private fun spokenDistance(m: Float): String = when {
+        m < 0.95f -> "about ${(kotlin.math.round(m * 10).toInt() * 10).coerceAtLeast(10)} centimetres"
+        m < 3f -> "%.1f".format(java.util.Locale.ROOT, m).removeSuffix(".0").let { if (it == "1") "about 1 metre" else "about $it metres" }
+        else -> "about ${kotlin.math.round(m).toInt()} metres"
+    }
 
-    /** Camera permission isn't granted: Sago's own screen asks for it, the one place Android allows that. */
+    /** The camera permission isn't granted: Sago's own screen asks for it, the one place Android allows that. */
     private fun askForCamera() {
         actions.stepAside()
         runCatching {
@@ -189,54 +203,48 @@ class Assistant(
                     ControlMode.enter()
                     actions.stepAside()
                 }
-                // "What's in front of me?": a picture from the back camera, described for someone who can't see it.
+                // "What's in front of me?": a picture from the RealSense camera, its distance measured, described for
+                // someone who can't see it. A bare "what am I looking at" too while the camera is plugged in.
                 // "Tell me more" a little after: the same picture again, for what wasn't said yet.
-                val looking = command == null && image == null && screen == null && dev.sago.app.device.Commands.aboutSurroundings(text)
-                val earlierLook = lastLook?.takeIf { System.currentTimeMillis() - it.first < LOOK_FOLLOW_UP_MS }?.second
+                val looking = command == null && image == null && screen == null &&
+                    (dev.sago.app.device.Commands.aboutSurroundings(text) || (realSense.plugged && dev.sago.app.device.Commands.looksAround(text)))
+                val earlierLook = lastLook?.takeIf { System.currentTimeMillis() - it.at < LOOK_FOLLOW_UP_MS }
                 val lookAgain = !looking && command == null && image == null && screen == null && earlierLook != null &&
                     FOLLOW_UP.containsMatchIn(text) && text.trim().split(' ').size <= FOLLOW_UP_WORDS
-                if (!looking && !lookAgain) {
-                    lastLook = null
-                    lookHalves = null
-                }
+                if (!looking && !lookAgain) lastLook = null
                 var cameraProblem: String? = null
                 val photo = when {
                     looking -> {
                         // Said at once: the user holds still while the picture is taken.
-                        hooks?.onFiller?.invoke(LOOKING)
-                        val test = debugPhoto?.also { debugPhoto = null }
-                        val shot = if (test != null) {
-                            dev.sago.app.device.CameraShot.decode(test.readBytes())?.let { dev.sago.app.device.CameraShot.Result.Photo(it) }
-                                ?: dev.sago.app.device.CameraShot.Result.Failed("the test photo couldn't be read")
-                        } else dev.sago.app.engine.SagoService.withCamera {
-                            val first = camera.take()
-                            // Too dark to see anything (the user may not need the lights on): once more with the torch.
-                            if (first is dev.sago.app.device.CameraShot.Result.Photo && dev.sago.app.device.CameraShot.brightness(first.bitmap) < dev.sago.app.device.CameraShot.DARK) {
-                                val lit = camera.take(torch = true)
-                                if (lit is dev.sago.app.device.CameraShot.Result.Photo) first.bitmap.recycle().let { lit } else first
-                            } else first
-                        }
-                        when (shot) {
-                            is dev.sago.app.device.CameraShot.Result.Photo -> saveImage(shot.bitmap).also {
-                                lookHalves = halves(shot.bitmap)
-                                shot.bitmap.recycle()
-                                lastLook = System.currentTimeMillis() to it
+                        if (realSense.plugged) hooks?.onFiller?.invoke(LOOKING)
+                        when (val shot = realSense.still()) {
+                            is RealSense.Shot.Taken -> saveImage(shot.still.picture).also {
+                                lastLook = Look(System.currentTimeMillis(), it, measured(shot.still))
+                                shot.still.picture.recycle()
                                 // "Tell me more" is about this picture now, not an earlier web search.
                                 lastSearch = null
                             }
-                            dev.sago.app.device.CameraShot.Result.NoPermission -> {
-                                askForCamera()
-                                cameraProblem = "I need the camera for that. I've opened Sago so you can allow it; then ask me again."
+                            RealSense.Shot.Absent -> {
+                                cameraProblem = "The RealSense camera isn't plugged in. Connect it to the phone and ask me again."
                                 null
                             }
-                            is dev.sago.app.device.CameraShot.Result.Failed -> {
-                                Log.w(TAG, "Camera: ${shot.why}")
-                                cameraProblem = "I couldn't use the camera just now: ${shot.why}."
+                            RealSense.Shot.NeedsCameraPermission -> {
+                                askForCamera()
+                                cameraProblem = "I need the camera permission for the RealSense. I've opened Sago so you can allow it; then ask me again."
+                                null
+                            }
+                            RealSense.Shot.NeedsUsbPermission -> {
+                                cameraProblem = "Allow Sago to use the RealSense camera in the message on the screen, then ask me again."
+                                null
+                            }
+                            is RealSense.Shot.Failed -> {
+                                Log.w(TAG, "RealSense: ${shot.why}")
+                                cameraProblem = "I couldn't use the RealSense camera just now: ${shot.why}."
                                 null
                             }
                         }
                     }
-                    lookAgain -> earlierLook
+                    lookAgain -> earlierLook.file
                     else -> null
                 }
                 // "What's on my screen?": look at it now, through screen control or the overlay's capture.
@@ -264,7 +272,8 @@ class Assistant(
                 }
                 // A model still loading (first start, or a swap): wait for it rather than drop the question.
                 awaitModel()
-                if (screen == null && image == null && dev.sago.app.device.Commands.namesScreen(text)) {
+                // Not when the camera took the question: "what am I looking at" names the screen too.
+                if (screen == null && image == null && photo == null && dev.sago.app.device.Commands.namesScreen(text)) {
                     val say = "I can't see your screen from here. Turn on screen control in my settings, or long-press the power button over the app and ask again."
                     store.updateTurn(reply.id, persist = true) { it.copy(text = say, status = TurnStatus.DONE) }
                     hooks?.onDelta?.invoke(say)
@@ -341,19 +350,13 @@ class Assistant(
                     // M1 bench at a third of the latency). A photo, or a screen that exposes little text (Chrome's
                     // feed gave 103 characters of button labels on the phone), has only the image to go on.
                     val textCarries = (screenText?.length ?: 0) >= RICH_SCREEN_TEXT_CHARS
-                    // A photo of the world has no text to lean on: the most the model can take in.
+                    // A photo of the world has no text to lean on: the most the model can take in. The RealSense's
+                    // 640x480 picture goes in whole: adding its two halves as close-ups (which helped the phone's
+                    // 1920x1440 photos) showed a person in the middle three times, and the model saw two people.
                     imageFile?.let { add(Part.ImageFile(it, visualBudget = if (textCarries && photo == null) 70 else 280)) }
-                    // The model sees a picture at 280 tokens at most in this build: its two halves as close-ups too, so
-                    // small things and colours come through (the whole view alone made a white mouse black).
-                    val halves = if (photo != null) lookHalves else null
-                    halves?.let { (a, b) ->
-                        add(Part.ImageFile(a.file, visualBudget = 280))
-                        add(Part.ImageFile(b.file, visualBudget = 280))
-                    }
-                    val views = halves?.let { (a, b) -> "The first picture is the whole view; the second and third are its ${a.name} and ${b.name}, closer up, for detail.\n" }.orEmpty()
                     val body = when {
-                        looking -> "$views$LOOK_PROMPT\nQuestion: $question"
-                        lookAgain -> "$views$LOOK_MORE_PROMPT\nQuestion: $question"
+                        looking -> "$LOOK_PROMPT\nQuestion: $question"
+                        lookAgain -> "$LOOK_MORE_PROMPT\nQuestion: $question"
                         // Up to four sentences got a 25-second list of every app on the home screen.
                         screenText != null && screen?.asked == true ->
                             "The user is asking about what is on their phone's screen (screenshot attached). What is on it, top to bottom:\n$screenText\n\n$SCREEN_PROMPT\nQuestion: $question"
@@ -372,6 +375,8 @@ class Assistant(
                     hooks?.onDelta?.invoke(delta)
                 }
                 if (stopRequested) throw IllegalStateException("retracted")
+                // The measured distance first: it is ready now, and the model's description takes a few seconds.
+                if (looking) lastLook?.measured?.let { onText("$it ") }
                 val first = engine.run { e ->
                     chatFor(e, prior, need = estimate(parts) + MAX_OUTPUT_TOKENS)
                         .also { c -> if (debuggable) Log.i(TAG, "Turn starts at ${tokensIn(c)} tokens of context, needs about ${estimate(parts) + MAX_OUTPUT_TOKENS}") }
@@ -735,7 +740,7 @@ class Assistant(
                 val spoken = t.spokenChars
                 if (t.status == TurnStatus.INTERRUPTED && spoken != null) append(t.text.take(spoken)).append(" [interrupted]")
                 else append(t.text)
-            }
+            }.let { if (t.speaker == Speaker.SAGO) forHistory(it) else it }
             // About 4 characters a token, and each message's turn markers cost a few more.
             val cost = text.length / 4 + MESSAGE_TOKENS
             if (tokens + cost > maxTokens) break
@@ -781,17 +786,43 @@ class Assistant(
         const val LOOKING = "Taking a look."
         /** "Tell me more" this soon after a camera picture is about that picture. */
         const val LOOK_FOLLOW_UP_MS = 5 * 60 * 1000L
+        /** A side is named when something there is this close, and this much closer than straight ahead. */
+        const val CLOSE_SIDE_M = 1.5f
+        const val CLOSER_BY = 0.6f
+        /** Below this mean brightness (of 255) the picture is too dark to see much; the phone camera face down measured 37. */
+        const val DARK_LUMA = 45
+        const val DARK_NOTICE = "It's very dark here, so I can only see a little."
+        /**
+         * What Sago said itself in a camera reply (the measured distances, the darkness notice), and the
+         * model's own remarks on the picture's quality: left out of the history the model reads back, or it
+         * starts every later description the same way ("The image is dark and blurry" for a clear picture).
+         */
+        val SAID_BY_SAGO = Regex(
+            """The nearest thing straight ahead is about .*? away\.\s*|Something on your (left|right) is closer, about .*? away\.\s*|""" +
+                Regex.escape(DARK_NOTICE) + """\s*""",
+        )
+        val PICTURE_REMARKS = Regex(
+            """^(I cannot make out[^.]*\.|(The|This) (image|picture) is (somewhat |quite |very )?(dark|blurry|blurred)[^.]*\.|Try (moving|adjusting)[^.]*\.)\s*""",
+        )
+
+        /** A camera reply as the model reads it back in its history. */
+        fun forHistory(reply: String): String {
+            var text = reply.replace(SAID_BY_SAGO, "").trim()
+            while (true) text = PICTURE_REMARKS.find(text)?.let { text.substring(it.range.last + 1) } ?: break
+            return text.trim()
+        }
         /**
          * For someone who can't see the scene: what is there, with colour, material and place, not a category
          * ("a workplace environment" was the user's example of what not to say). Shaped by Be My Eyes, Seeing AI
          * and the DIAGRAM and Cooper Hewitt guidelines: problems with the picture first, then hazards, then the
          * place, then things nearest first. No example objects: small models copy them into the answer.
          */
-        const val LOOK_PROMPT = "You are describing what a phone camera sees to a blind person, spoken aloud, in five or six plain sentences. " +
-            "No lists, and never start with \"this image shows\". Only if the picture is dark, blurry or blocked, start by saying so and what to try; otherwise don't talk about the picture itself. " +
+        const val LOOK_PROMPT = "You are describing what the camera of a blind person sees, spoken aloud to them, in five or six plain sentences. " +
+            "No lists, and never start with \"this image shows\". Never mention the picture itself, its light or its sharpness; if you can't make something out, just say you can't tell what it is. " +
             "Then one sentence on where this is and the main thing in view. Then name the important things one by one, nearest first, " +
             "each with its colour, material, size and state, and where it is: left, middle or right, near or far, or on, beside or behind something else. " +
-            "Name the things themselves, never just the kind of place. Describe people by their clothes and what they are doing only. " +
+            "Don't give distances in metres or centimetres: they have just heard the ones a depth camera measured. " +
+            "Name the things themselves, never just the kind of place. Describe people only by their clothes and what they are doing, never their skin, body, age or looks. " +
             "Read large text exactly. When you name something that could trip or hurt them, such as a step, a wet floor, glass, something hot or a moving vehicle, warn them. " +
             "Say only what you clearly see; if you can't tell, say so. Never say a path is clear or safe. " +
             "If they asked about something specific, answer that first."

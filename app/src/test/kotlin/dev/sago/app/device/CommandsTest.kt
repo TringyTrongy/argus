@@ -123,14 +123,20 @@ class CommandsTest {
         for (q in listOf(
             "What's in front of me?", "Describe my surroundings", "What am I holding?", "Hey Sago, what is this thing in my hand?",
             "Read this label for me", "Look around and tell me what you see", "What's around me?", "Use the camera and tell me what this is",
-            "What is this bottle?", "Describe this room",
+            "What is this bottle?", "Describe this room", "What am I looking at in front of me?",
         )) assertTrue(q, Commands.aboutSurroundings(q))
-        // The screen, by the user's choice for the bare question, and whenever the screen is named.
+        // Bare questions depend on whether the RealSense is plugged in (looksAround); naming the screen is the screen.
         for (q in listOf(
             "What am I looking at?", "What's on my screen?", "What do you see?", "What is this?", "What's in front of me on the screen?",
             "Read this message", "What's the room temperature?", "Read this page",
         )) assertFalse(q, Commands.aboutSurroundings(q))
         assertTrue(Commands.aboutScreen("What am I looking at?"))
+        for (q in listOf("What am I looking at?", "What do you see?", "What's this?", "Hey Sago, what can you see?", "What am I seeing")) {
+            assertTrue(q, Commands.looksAround(q))
+        }
+        for (q in listOf("What's on my screen?", "What am I looking at on the screen?", "What do you see in this app?", "What's this page?", "What's the weather?")) {
+            assertFalse(q, Commands.looksAround(q))
+        }
     }
 
     @Test fun knowsQuestionsAboutTheScreen() {

@@ -57,7 +57,8 @@ class AppGraph(context: Context) {
     val store = ConversationStore(File(context.filesDir, "conversations"), settings)
     val engine = EngineHost(context, settings, scope)
     val search = SearchService(context, settings, network)
-    val assistant = Assistant(context, engine, store, search, scope)
+    val realSense = dev.sago.realsense.RealSense(context)
+    val assistant = Assistant(context, engine, store, search, scope, realSense)
     val speech = SpeechHost(context, settings, scope)
     val voiceId = dev.sago.app.voice.VoiceId(context, speech, settings)
     val voice = VoiceLoop(context, speech, engine, assistant, voiceId)
@@ -160,8 +161,6 @@ class AppGraph(context: Context) {
                 object : BroadcastReceiver() {
                     override fun onReceive(c: Context, i: Intent) {
                         val text = i.getStringExtra("text") ?: return
-                        // `--es photo looktest/x.jpg`: that file (in the app's own files) stands in for the camera.
-                        i.getStringExtra("photo")?.let { assistant.debugPhoto = File(c.filesDir, it) }
                         val t0 = System.nanoTime()
                         var first: Double? = null
                         android.util.Log.i("Sago", "Ask: $text")

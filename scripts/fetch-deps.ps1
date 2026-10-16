@@ -29,6 +29,37 @@ $natives = @(
     }
 )
 
+# Intel RealSense SDK (librealsense) source, built by :realsense's CMake for the D455 depth camera.
+# v2.50.0 is the version the Hearsight app runs on this phone; Intel's tag, unchanged except that the
+# configure step's internet check is switched off (it downloads a file on every build).
+$librealsense = @{
+    Url = "https://github.com/IntelRealSense/librealsense/archive/refs/tags/v2.50.0.tar.gz"
+    Sha256 = "cafeb2ed1efe5f42c4bd874296ce2860c7eebd15a9ce771f94580e0d0622098d"
+    Archive = "librealsense-dl\librealsense-2.50.0.tar.gz"
+    Dir = "librealsense"
+}
+$lrsArchive = Join-Path $root "third_party\$($librealsense.Archive)"
+$lrsDir = Join-Path $root "third_party\$($librealsense.Dir)"
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $lrsArchive) | Out-Null
+$ok = (Test-Path $lrsArchive) -and ((Get-FileHash $lrsArchive -Algorithm SHA256).Hash.ToLower() -eq $librealsense.Sha256)
+if (-not $ok) {
+    Write-Host "Downloading $($librealsense.Url)"
+    Invoke-WebRequest -Uri $librealsense.Url -OutFile $lrsArchive -UseBasicParsing
+    $hash = (Get-FileHash $lrsArchive -Algorithm SHA256).Hash.ToLower()
+    if ($hash -ne $librealsense.Sha256) { Remove-Item $lrsArchive; throw "SHA-256 mismatch for librealsense ($hash)" }
+}
+if (-not (Test-Path (Join-Path $lrsDir "include\librealsense2\rs.h"))) {
+    New-Item -ItemType Directory -Force -Path $lrsDir | Out-Null
+    & tar -xzf $lrsArchive -C $lrsDir --strip-components=1
+    if ($LASTEXITCODE -ne 0) { throw "Extracting librealsense failed" }
+}
+Set-Content -Path (Join-Path $lrsDir "CMake\connectivity_check.cmake") -Encoding ascii -Value @"
+# Sago: no network check while building. Upstream downloads a file from librealsense.intel.com on every
+# configure; Sago builds only the Android library, which needs nothing from the internet.
+set(INTERNET_CONNECTION OFF)
+"@
+Write-Host "OK librealsense 2.50.0 -> $lrsDir"
+
 foreach ($n in $natives) {
     $dest = Join-Path $root "third_party\$($n.Dir)\jniLibs\arm64-v8a"
     $so = Join-Path $dest ([IO.Path]::GetFileName($n.Entry))

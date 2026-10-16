@@ -520,6 +520,10 @@ object Commands {
 
     private fun appName(said: String): String = said.trim().trimEnd(',', '.').replace(ARTICLE, "").trim()
 
+    /** Says "screen" outright. */
+    private val SAYS_SCREEN = Regex("""\b(my|this|the) (screen|display|phone screen)\b|\bon (the )?screen\b""", I)
+    /** Asks what is being looked at, without saying where: "what am I looking at", "what do you see", "what's this". */
+    private val LOOKS = Regex("""\bwhat (am i|i['’]?m|i am) (looking at|seeing)\b|\bwhat do you see\b|\bwhat can you see\b|\bwhat('s| is) (this|that)\s*[?.]*$""", I)
     /** Says "screen" outright, or can only mean it. */
     private val NAMES_SCREEN = Regex(
         """\b(my|this|the) (screen|display|phone screen)\b|\bon (the )?screen\b|\bwhat (am i|i['’]?m|i am) (looking at|seeing|reading)\b|\bwhat do you see\b|\bwhat can you see\b""",
@@ -527,8 +531,7 @@ object Commands {
     )
     /**
      * The world through the camera, not the screen: "what's in front of me", "what am I holding",
-     * "describe my surroundings", "read this label". A bare "what am I looking at" stays the screen
-     * (the user's choice); saying "screen" always means the screen.
+     * "describe my surroundings", "read this label". Saying "screen" always means the screen.
      */
     private val NAMES_SURROUNDINGS = Regex(
         """\b(in front of me|around me|my surroundings|the surroundings|where i am|this room|this place|through the camera|with the camera|using the camera|use the camera|with your camera|camera view|on the camera|in the camera|what (am i|i['’]?m|i am) holding|in my hands?|look around|take a look around|point(ing)? (the|my) (phone|camera))\b""" +
@@ -540,7 +543,14 @@ object Commands {
 
     /** "What's in front of me?": a question for the camera. Never one that names the screen. */
     fun aboutSurroundings(question: String): Boolean =
-        NAMES_SURROUNDINGS.containsMatchIn(question) && !NAMES_SCREEN.containsMatchIn(question) && !SCREEN_WORDS.containsMatchIn(question)
+        NAMES_SURROUNDINGS.containsMatchIn(question) && !SAYS_SCREEN.containsMatchIn(question) && !SCREEN_WORDS.containsMatchIn(question)
+
+    /**
+     * "What am I looking at?", "what do you see?", "what's this?" with nothing to say where: the world,
+     * when the RealSense camera is plugged in (the user wears or holds it to see for them); else the screen.
+     */
+    fun looksAround(question: String): Boolean =
+        LOOKS.containsMatchIn(question) && !SAYS_SCREEN.containsMatchIn(question) && !SCREEN_WORDS.containsMatchIn(question)
 
     private val SCREEN_WORDS = Regex("""\b(screen|app|page|website|tab|notification|message|email|chat)\b""", I)
     /** Points at something without saying where: the screen if Sago can see it, else an ordinary question. */

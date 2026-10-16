@@ -7,7 +7,6 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- "Hey Sago" with the screen off turns the screen on to show the overlay. -->
@@ -17,9 +16,9 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- "Set a timer for 5 minutes": hands the timer or alarm to the clock app without opening it. -->
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
-    <!-- "What's in front of me?": one still from the back camera, described on the phone. -->
+    <!-- "What's in front of me?": a still from the RealSense depth camera on the USB-C port (the :realsense
+         module). Android opens a USB camera only for an app with the camera permission. -->
     <uses-permission android:name="android.permission.CAMERA" />
-    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
 
     <!-- "Open YouTube": the apps with a launcher icon, found by name. -->
     <queries>
@@ -58,6 +57,14 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- The RealSense plugged in: Sago may open on its feed. Choosing Sago here with "always" also
+                 lets it use the camera from then on without asking. -->
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
+                android:resource="@xml/realsense_devices" />
             <!-- Share an image (or text) to Sago from any app. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
@@ -74,7 +81,7 @@
         <service
             android:name=".engine.SagoService"
             android:exported="false"
-            android:foregroundServiceType="specialUse|microphone|camera">
+            android:foregroundServiceType="specialUse|microphone">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keeps the on-device language model loaded in memory so the assistant answers without a multi-second reload." />

@@ -16,11 +16,9 @@ import dev.sago.app.R
 import dev.sago.app.graph
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * Keeps the process, and with it the loaded model, alive so Sago answers without a cold start.
@@ -42,7 +40,6 @@ class SagoService : Service() {
         try {
             startForeground(ID, notification(graph.engine.state.value), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
             foreground = true
-            instance = this
         } catch (e: ForegroundServiceStartNotAllowedException) {
             // A sticky restart from the background isn't allowed to go foreground; wait for the app to open.
             Log.w("Sago", "Foreground start refused", e)
@@ -72,7 +69,7 @@ class SagoService : Service() {
         return START_STICKY
     }
 
-    /** The service's types now: special use always, the microphone and camera while they are in use. */
+    /** The service's types now: special use always, the microphone once it is in use. */
     private var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
 
     /** Main thread. False when Android refuses the change (a type whose permission isn't granted, say). */
@@ -86,7 +83,6 @@ class SagoService : Service() {
     }
 
     override fun onDestroy() {
-        instance = null
         graph.wake.setEnabled(false)
         scope.cancel()
         super.onDestroy()
@@ -133,24 +129,6 @@ class SagoService : Service() {
             val intent = Intent(context, SagoService::class.java)
             wake?.let { intent.putExtra(EXTRA_WAKE, it) }
             context.startForegroundService(intent)
-        }
-
-        @Volatile private var instance: SagoService? = null
-
-        /**
-         * Runs [block] with the camera type on the service: Android lets an app use the camera only from the
-         * screen or from a service of that type, and Sago's overlay isn't counted as on screen. A service the
-         * default assistant starts may take it from the background.
-         */
-        suspend fun <T> withCamera(block: suspend () -> T): T {
-            val service = instance
-            val camera = ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
-            val added = service != null && withContext(Dispatchers.Main) { service.retype(add = camera) }
-            try {
-                return block()
-            } finally {
-                if (added) withContext(Dispatchers.Main + NonCancellable) { service?.retype(remove = camera) }
-            }
         }
 
         /** Keeps the microphone usable if the user leaves the app mid-turn. Call while the app is visible. */

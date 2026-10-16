@@ -98,12 +98,17 @@ private val Dark = darkColorScheme(
     scrim = Color(0xFF000000),
 )
 
-/** Sago roles Material has no slot for: the grille's holes and the lamp at rest. */
+/**
+ * Sago roles Material has no slot for: the grille's holes, the lamp at rest, and the mark drawn on a
+ * camera picture (a light ring with a dark rim, the same in both themes, as it sits on the picture).
+ */
 @Immutable
 data class SagoColors(
     val hole: Color,
     val holeLit: Color,
     val lampOff: Color,
+    val markOnPicture: Color = Color(0xFFFFFFFF),
+    val markRim: Color = Color(0xA6000000),
 )
 
 private val LightSago = SagoColors(hole = Color(0xFFBCB7AD), holeLit = Color(0xFF2A2926), lampOff = Color(0xFFABA79E))

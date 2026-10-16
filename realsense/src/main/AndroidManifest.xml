@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- The RealSense camera plugs into the phone's USB-C port; the phone is the USB host. -->
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
+    <!-- Android lets an app open a USB camera only with the camera permission. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+</manifest>

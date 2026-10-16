@@ -9,5 +9,7 @@ captures/
 # Large third-party binaries are fetched by scripts/fetch-deps.ps1
 third_party/maven/
 third_party/onnxruntime/
+third_party/librealsense/
+third_party/librealsense-dl/
 # Benchmark results pulled from the device
 bench-results/

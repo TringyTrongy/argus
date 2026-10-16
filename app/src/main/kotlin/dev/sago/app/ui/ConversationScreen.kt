@@ -59,6 +59,7 @@ import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.DrawerValue
@@ -149,6 +150,7 @@ fun ConversationScreen(
     shared: SharedInput?,
     onSharedConsumed: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenCamera: () -> Unit,
 ) {
     val ui by vm.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -258,6 +260,8 @@ fun ConversationScreen(
                     },
                     actions = {
                         StatusLamp(ui)
+                        // The RealSense camera's pictures, one tap away.
+                        IconButton(onClick = onOpenCamera) { Icon(Icons.Outlined.Videocam, stringResource(R.string.cd_realsense)) }
                         Overflow(
                             history = history,
                             onNew = ::newConversation,

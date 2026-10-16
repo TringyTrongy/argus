@@ -205,4 +205,30 @@
     <string name="settings_model_auto_sub">E4B when the phone has the memory, otherwise E2B</string>
     <string name="settings_model_e2b_sub">Faster, lighter</string>
     <string name="settings_model_e4b_sub">Smarter, needs more memory</string>
+
+    <!-- The RealSense camera screen (ui/RealSenseScreen). Markings are lower-case. -->
+    <string name="rs_title">RealSense camera</string>
+    <string name="cd_realsense">RealSense camera</string>
+    <string name="rs_colour">colour</string>
+    <string name="rs_depth">depth</string>
+    <string name="rs_reading">at the mark · %1$s</string>
+    <string name="rs_reading_none">at the mark · not measured</string>
+    <string name="rs_hint">Tap the depth picture to measure somewhere else.</string>
+    <string name="rs_mark_absent">not plugged in</string>
+    <string name="rs_mark_permission">needs your ok</string>
+    <string name="rs_mark_opening">opening</string>
+    <string name="rs_mark_failed">stopped</string>
+    <string name="rs_mark_starting">starting</string>
+    <string name="rs_mark_stalled">no pictures</string>
+    <string name="rs_mark_fps">%1$d fps</string>
+    <string name="rs_absent_title">Plug in the RealSense camera</string>
+    <string name="rs_absent_body">Its colour and depth pictures show here, and Sago uses them when you ask what’s in front of you.</string>
+    <string name="rs_camera_permission_title">Sago needs the camera permission</string>
+    <string name="rs_camera_permission_body">Android opens a USB camera only for an app that has it.</string>
+    <string name="rs_usb_permission_title">Let Sago use the camera</string>
+    <string name="rs_usb_permission_body">Android asks each time the camera is plugged in, unless you choose to always open Sago for it.</string>
+    <string name="rs_allow">Allow</string>
+    <string name="rs_opening">Opening the camera…</string>
+    <string name="rs_failed_title">The camera stopped</string>
+    <string name="rs_try_again">Try again</string>
 </resources>
