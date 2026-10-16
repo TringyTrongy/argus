@@ -63,9 +63,9 @@ fun CameraPicture(camera: RealSense, depth: Boolean, modifier: Modifier = Modifi
 }
 
 /**
- * The small live colour picture beside the grille while Sago uses the camera, so whoever is with the
- * person can see what it sees; tapping it opens the RealSense screen. [width] is what fits beside the
- * grille without covering a hole ([monitorWidth]); the picture is 4:3. Mockup: design/mockups/camera-in-use.html.
+ * A small live colour picture, 4:3, [width] wide: at the end of the grille band while the person types
+ * or reads (the full field shows it in the grille's place, [VoiceField]). Tapping it opens the
+ * RealSense screen.
  */
 @Composable
 fun CameraMonitor(onOpen: () -> Unit, width: Dp, modifier: Modifier = Modifier) {
@@ -87,15 +87,6 @@ fun CameraMonitor(onOpen: () -> Unit, width: Dp, modifier: Modifier = Modifier) 
         )
     }
 }
-
-/**
- * How wide the camera picture can be beside a grille of [grille] width in a row [available] wide: the
- * space at one side, less 12 dp to the edge and 6 dp to the grille, at most 104 dp. On the OnePlus 15
- * at its display size (363 dp wide) beside the 172 dp grille, about 77 dp. Null when under 64 dp (a
- * row under about 336 dp, at a larger display size): smaller, it would be under 48 dp tall to tap, and
- * a fixed size would cover holes.
- */
-fun monitorWidth(available: Dp, grille: Dp): Dp? = ((available - grille) / 2 - 18.dp).let { if (it < MIN_MONITOR) null else it.coerceAtMost(104.dp) }
 
 /** The smallest camera picture: 48 dp tall at 4:3, the least a touch target may be. */
 val MIN_MONITOR = 64.dp

@@ -149,8 +149,8 @@ private fun rememberFieldClock(state: FieldState): () -> Float {
 
 private const val STATIC_T = 0.3f
 
-private fun standInVoice(t: Float) = max(0f, 0.45f + 0.35f * sin(t * 7.1f) * sin(t * 2.3f) + 0.2f * sin(t * 13.7f))
-private fun standInSpeech(t: Float) = (abs(sin(t * 5.2f)) * (0.6f + 0.4f * sin(t * 1.3f).let { it * it })).coerceAtMost(1f)
+internal fun standInVoice(t: Float) = max(0f, 0.45f + 0.35f * sin(t * 7.1f) * sin(t * 2.3f) + 0.2f * sin(t * 13.7f))
+internal fun standInSpeech(t: Float) = (abs(sin(t * 5.2f)) * (0.6f + 0.4f * sin(t * 1.3f).let { it * it })).coerceAtMost(1f)
 
 private fun intensity(state: FieldState, ring: Int, angle: Float, t: Float, level: (() -> Float)?): Float {
     val twoPi = 2 * PI.toFloat()

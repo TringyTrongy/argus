@@ -24,7 +24,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -473,17 +472,10 @@ private fun Instrument(ui: UiState, compact: Boolean, voiceLevel: () -> Float, o
             exit = shrinkVertically(tween(250)) + fadeOut(tween(120)),
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(top = 4.dp, bottom = 10.dp)) {
-                // Small while the camera picture shows beside it, so the picture covers no hole.
-                val roomy = (ui.conversation.turns.isEmpty() || live) && !ui.camera
+                val roomy = ui.conversation.turns.isEmpty() || live
                 val pitch by animateDpAsState(if (roomy) 14.dp else 9.dp, tween(300), label = "grille")
-                BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Grille(ui.field, label = label, level = level, pitch = pitch)
-                    val width = monitorWidth(maxWidth, grilleSize(9.dp))
-                    FadingCameraMonitor(
-                        ui.camera && width != null, onOpenCamera, width ?: MIN_MONITOR,
-                        Modifier.align(Alignment.CenterEnd).padding(end = 12.dp),
-                    )
-                }
+                // The camera's picture takes the grille's place while Sago uses the RealSense.
+                VoiceField(ui.field, label, level, pitch, camera = ui.camera, onOpenCamera = onOpenCamera)
                 Spacer(Modifier.height(10.dp))
                 Text(caption, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }

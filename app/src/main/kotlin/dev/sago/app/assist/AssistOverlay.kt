@@ -5,7 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -47,11 +46,8 @@ import dev.sago.app.R
 import dev.sago.app.chat.Activity
 import dev.sago.app.data.Speaker
 import dev.sago.app.engine.EngineState
-import dev.sago.app.ui.CameraMonitor
 import dev.sago.app.ui.ConversationViewModel
-import dev.sago.app.ui.Grille
-import dev.sago.app.ui.grilleSize
-import dev.sago.app.ui.monitorWidth
+import dev.sago.app.ui.VoiceField
 import dev.sago.app.ui.SideKey
 import dev.sago.app.ui.StatusLamp
 import dev.sago.app.ui.TalkKey
@@ -133,18 +129,11 @@ fun AssistOverlay(
                     if (screenAttached) ScreenMark()
                 }
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    // The camera's live picture beside the grille while Sago uses it (the grille is small here).
-                    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        Grille(ui.field, label = caption, level = if (live) vm.voiceLevel else null, pitch = 9.dp)
-                        val width = monitorWidth(maxWidth, grilleSize(9.dp))
-                        if (ui.camera && width != null) {
-                            CameraMonitor(
-                                onOpen = onOpenCamera,
-                                width = width,
-                                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 12.dp),
-                            )
-                        }
-                    }
+                    // The camera's picture takes the grille's place while Sago uses the RealSense.
+                    VoiceField(
+                        ui.field, caption, if (live) vm.voiceLevel else null, pitch = 9.dp,
+                        camera = ui.camera, onOpenCamera = onOpenCamera,
+                    )
                     Spacer(Modifier.height(8.dp))
                     Text(caption, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
                 }
