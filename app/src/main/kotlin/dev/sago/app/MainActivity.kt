@@ -90,8 +90,15 @@ class MainActivity : ComponentActivity() {
         if (cameraPlugged(intent)) camera = true
     }
 
-    /** The RealSense was plugged in and the user chose Sago for it: show its pictures (Android has allowed it). */
+    /**
+     * Open on the RealSense screen: the camera was plugged in and the user chose Sago for it (Android has
+     * allowed it), or its small picture was tapped in the overlay.
+     */
     private fun cameraPlugged(intent: Intent?): Boolean {
+        if (intent?.getBooleanExtra(EXTRA_SHOW_CAMERA, false) == true) {
+            intent.removeExtra(EXTRA_SHOW_CAMERA)
+            return true
+        }
         if (intent?.action != UsbManager.ACTION_USB_DEVICE_ATTACHED) return false
         graph.realSense.refresh()
         return true
@@ -108,6 +115,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_ASK_CAMERA = "dev.sago.app.ASK_CAMERA"
+        const val EXTRA_SHOW_CAMERA = "dev.sago.app.SHOW_CAMERA"
     }
 
     private fun sharedInput(intent: Intent?): SharedInput? {

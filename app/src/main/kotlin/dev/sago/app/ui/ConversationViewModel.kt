@@ -43,6 +43,8 @@ data class UiState(
     val voice: VoiceState = VoiceState.IDLE,
     val partial: String = "",
     val speech: SpeechState = SpeechState.Unloaded,
+    /** The RealSense is streaming for Sago (a question, or its feed screen a moment ago): the camera lamp and picture show. */
+    val camera: Boolean = false,
 ) {
     val field: FieldState
         get() = when {
@@ -59,10 +61,12 @@ data class UiState(
 class ConversationViewModel(app: Application) : AndroidViewModel(app) {
     private val g = app.graph
 
-    private data class Live(val activity: Activity, val online: Boolean, val voice: VoiceState, val partial: String)
+    private data class Live(val activity: Activity, val online: Boolean, val voice: VoiceState, val partial: String, val camera: Boolean)
 
     val state: StateFlow<UiState> = combine(
-        combine(g.assistant.activity, g.network.activeCalls, g.voice.state, g.voice.partial) { a, n, v, p -> Live(a, n > 0, v, p) },
+        combine(g.assistant.activity, g.network.activeCalls, g.voice.state, g.voice.partial, g.realSense.state) { a, n, v, p, c ->
+            Live(a, n > 0, v, p, (c as? dev.sago.realsense.RealSense.State.Ready)?.streaming == true)
+        },
         combine(g.engine.state, g.speech.state) { e, s -> e to s },
         g.store.current,
         g.store.summaries,
@@ -70,7 +74,7 @@ class ConversationViewModel(app: Application) : AndroidViewModel(app) {
     ) { live, (engine, speech), conversation, summaries, (mode, model) ->
         UiState(
             engine, live.activity, live.online, conversation, summaries, mode, model, g.engine.modelsDir.absolutePath,
-            live.voice, live.partial, speech,
+            live.voice, live.partial, speech, live.camera,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState(modelsDir = g.engine.modelsDir.absolutePath))
 

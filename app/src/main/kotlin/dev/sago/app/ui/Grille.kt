@@ -54,12 +54,15 @@ private val HOLES: List<Hole> = buildList {
  * The grille. [level] is the live microphone level (0..1) while listening and the speech envelope
  * while speaking; until the voice loop exists (Milestone 3) a gentle stand-in envelope is used.
  */
+/** The grille's width and height at [pitch]: 268 dp at the full 14 dp pitch, 172 dp at 9 dp. */
+fun grilleSize(pitch: Dp = PITCH): Dp = pitch * (RINGS * 2) + 16.dp * (pitch / PITCH)
+
 @Composable
 fun Grille(state: FieldState, modifier: Modifier = Modifier, level: (() -> Float)? = null, label: String, pitch: Dp = PITCH) {
     val colors = SagoTheme.colors
     val time = rememberFieldClock(state)
     val k = pitch / PITCH
-    Canvas(modifier.size(pitch * (RINGS * 2) + 16.dp * k).semantics { contentDescription = label }) {
+    Canvas(modifier.size(grilleSize(pitch)).semantics { contentDescription = label }) {
         val pitchPx = pitch.toPx()
         val base = HOLE.toPx() * k
         val grow = GROW.toPx() * k

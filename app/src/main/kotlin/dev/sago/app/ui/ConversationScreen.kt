@@ -24,6 +24,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -118,6 +119,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -294,7 +296,7 @@ fun ConversationScreen(
                 val reading = !follow
                 val compact = typing || reading
 
-                Instrument(ui, compact, vm.voiceLevel)
+                Instrument(ui, compact, vm.voiceLevel, onOpenCamera)
 
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -386,7 +388,8 @@ fun ConversationScreen(
 @Composable
 internal fun StatusLamp(ui: UiState) {
     val scheme = MaterialTheme.colorScheme
-    val text = if (ui.online) stringResource(R.string.status_online) else when (val e = ui.engine) {
+    val text = if (ui.online && ui.camera) stringResource(R.string.status_online_camera)
+    else if (ui.online) stringResource(R.string.status_online) else if (ui.camera) stringResource(R.string.status_camera) else when (val e = ui.engine) {
         is EngineState.Ready -> stringResource(R.string.status_ready, e.model.substringAfterLast(' '))
         is EngineState.Loading -> stringResource(R.string.status_loading)
         is EngineState.MissingModel -> stringResource(R.string.status_missing)
@@ -403,9 +406,19 @@ internal fun StatusLamp(ui: UiState) {
             Modifier
                 .size(10.dp)
                 .clip(CircleShape)
-                .background(if (ui.online) scheme.tertiary else SagoTheme.colors.lampOff),
+                .background(if (ui.online) scheme.tertiary else if (ui.camera) SagoTheme.colors.holeLit else SagoTheme.colors.lampOff),
         )
-        Text(text, style = MaterialTheme.typography.labelMedium, color = if (ui.online) scheme.onSurface else scheme.onSurfaceVariant)
+        // The camera's lamp is lit ink while the RealSense streams (green stays the internet's alone); a
+        // second lamp when both are on.
+        if (ui.online && ui.camera) {
+            Box(
+                Modifier
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(SagoTheme.colors.holeLit),
+            )
+        }
+        Text(text, style = MaterialTheme.typography.labelMedium, color = if (ui.online || ui.camera) scheme.onSurface else scheme.onSurfaceVariant)
     }
 }
 
@@ -437,7 +450,7 @@ private fun Overflow(history: Boolean, onNew: () -> Unit, onConversations: () ->
 // ---- Instrument: the grille and its caption ----------------------------------------------------
 
 @Composable
-private fun Instrument(ui: UiState, compact: Boolean, voiceLevel: () -> Float) {
+private fun Instrument(ui: UiState, compact: Boolean, voiceLevel: () -> Float, onOpenCamera: () -> Unit) {
     val live = ui.voice == VoiceState.LISTENING || ui.voice == VoiceState.SPEAKING
     val level = if (live) voiceLevel else null
     val caption = when {
@@ -460,23 +473,41 @@ private fun Instrument(ui: UiState, compact: Boolean, voiceLevel: () -> Float) {
             exit = shrinkVertically(tween(250)) + fadeOut(tween(120)),
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(top = 4.dp, bottom = 10.dp)) {
-                val roomy = ui.conversation.turns.isEmpty() || live
+                // Small while the camera picture shows beside it, so the picture covers no hole.
+                val roomy = (ui.conversation.turns.isEmpty() || live) && !ui.camera
                 val pitch by animateDpAsState(if (roomy) 14.dp else 9.dp, tween(300), label = "grille")
-                Grille(ui.field, label = label, level = level, pitch = pitch)
+                BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Grille(ui.field, label = label, level = level, pitch = pitch)
+                    val width = monitorWidth(maxWidth, grilleSize(9.dp))
+                    FadingCameraMonitor(
+                        ui.camera && width != null, onOpenCamera, width ?: MIN_MONITOR,
+                        Modifier.align(Alignment.CenterEnd).padding(end = 12.dp),
+                    )
+                }
                 Spacer(Modifier.height(10.dp))
                 Text(caption, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         AnimatedVisibility(visible = compact, enter = fadeIn(tween(200)), exit = fadeOut(tween(120))) {
+            // While typing or reading, the camera picture rides at the end of the band at its smallest.
             Row(
-                Modifier.fillMaxWidth().height(28.dp).padding(horizontal = 24.dp),
+                Modifier.fillMaxWidth().height(if (ui.camera) MIN_MONITOR * 3 / 4 + 8.dp else 28.dp).padding(horizontal = 24.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 GrilleBand(ui.field, Modifier.weight(1f), level = level)
                 Text(caption, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                FadingCameraMonitor(ui.camera, onOpenCamera, MIN_MONITOR, Modifier)
             }
         }
+    }
+}
+
+/** The camera's live picture, fading in and out with the camera. */
+@Composable
+private fun FadingCameraMonitor(visible: Boolean, onOpen: () -> Unit, width: Dp, modifier: Modifier) {
+    AnimatedVisibility(visible = visible, modifier = modifier, enter = fadeIn(tween(200)), exit = fadeOut(tween(150))) {
+        CameraMonitor(onOpen = onOpen, width = width)
     }
 }
 

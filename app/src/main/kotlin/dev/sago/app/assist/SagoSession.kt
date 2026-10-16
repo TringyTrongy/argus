@@ -91,6 +91,7 @@ class SagoSession(context: Context) : VoiceInteractionSession(context), Lifecycl
                     fromTurn = startTurns.value,
                     onDismiss = ::hide,
                     onOpenApp = ::openApp,
+                    onOpenCamera = ::openCamera,
                     micGranted = { context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED },
                 )
             }
@@ -179,6 +180,20 @@ class SagoSession(context: Context) : VoiceInteractionSession(context), Lifecycl
 
     private fun openApp() {
         startAssistantActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        hide()
+    }
+
+    /**
+     * The camera picture was tapped: Sago opens on the RealSense screen. The turn carries on, since someone
+     * tapping it to see more mustn't cut off the description the person is listening to.
+     */
+    private fun openCamera() {
+        startAssistantActivity(
+            Intent(context, MainActivity::class.java)
+                .putExtra(MainActivity.EXTRA_SHOW_CAMERA, true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        leaving = true
         hide()
     }
 

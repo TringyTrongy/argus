@@ -57,13 +57,17 @@ rs2::config g_config;
 std::thread g_thread;
 std::atomic<bool> g_streaming{false};
 
-// A view on the feed screen: its window and the buffer size set on it.
+// A view the pictures are drawn into: the feed screen's two, and the small colour picture beside the
+// grille while Sago uses the camera (in the app and the overlay, which can both be up at once).
 struct View {
-    std::mutex mutex;
-    ANativeWindow* window = nullptr;
+    int id;
+    bool depth;
+    ANativeWindow* window;
     int width = 0, height = 0;
 };
-View g_colorView, g_depthView;
+std::mutex g_viewsMutex;
+std::vector<View> g_views;
+int g_nextViewId = 1;
 
 // The newest frames, for a still and for distances.
 std::mutex g_latestMutex;
@@ -73,23 +77,14 @@ std::atomic<float> g_fps{0}, g_centre{0}, g_depthValid{0};
 std::atomic<long long> g_frames{0};
 std::atomic<bool> g_stalled{false};
 
-void setView(View& v, JNIEnv* env, jobject surface) {
-    std::lock_guard<std::mutex> lock(v.mutex);
-    if (v.window) ANativeWindow_release(v.window);
-    v.window = surface ? ANativeWindow_fromSurface(env, surface) : nullptr;
-    v.width = v.height = 0;
-}
-
-bool hasView(View& v) {
-    std::lock_guard<std::mutex> lock(v.mutex);
-    return v.window != nullptr;
+bool hasDepthView() {
+    std::lock_guard<std::mutex> lock(g_viewsMutex);
+    return std::any_of(g_views.begin(), g_views.end(), [](const View& v) { return v.depth; });
 }
 
 // Copies an RGBA (4 bytes a pixel) or RGB (3) picture into a view, sizing the window's buffer to the
-// picture; the view scales it on screen.
+// picture; the view scales it on screen. Called with g_viewsMutex held.
 void draw(View& v, const uint8_t* pixels, int width, int height, int bytesPerPixel) {
-    std::lock_guard<std::mutex> lock(v.mutex);
-    if (!v.window) return;
     if (v.width != width || v.height != height) {
         if (ANativeWindow_setBuffersGeometry(v.window, width, height, WINDOW_FORMAT_RGBA_8888) != 0) return;
         v.width = width;
@@ -115,6 +110,13 @@ void draw(View& v, const uint8_t* pixels, int width, int height, int bytesPerPix
         }
     }
     ANativeWindow_unlockAndPost(v.window);
+}
+
+// Draws a picture into every view of its kind.
+void drawAll(bool depth, const uint8_t* pixels, int width, int height, int bytesPerPixel) {
+    std::lock_guard<std::mutex> lock(g_viewsMutex);
+    for (View& v : g_views)
+        if (v.depth == depth) draw(v, pixels, width, height, bytesPerPixel);
 }
 
 // The median distance (metres) in a square of depth pixels around (cx, cy), holes left out.
@@ -236,13 +238,13 @@ void streamLoop() {
                 secondStart = Clock::now();
             }
             if (color) {
-                draw(g_colorView, static_cast<const uint8_t*>(color.get_data()), color.get_width(), color.get_height(), 4);
+                drawAll(false, static_cast<const uint8_t*>(color.get_data()), color.get_width(), color.get_height(), 4);
             }
             if (!depth) continue;
             g_centre = medianAround(depth, depth.get_width() / 2, depth.get_height() / 2, 3);
-            if (hasView(g_depthView)) {
+            if (hasDepthView()) {
                 rs2::video_frame painted = colorizer.process(depth);
-                draw(g_depthView, static_cast<const uint8_t*>(painted.get_data()), painted.get_width(), painted.get_height(), 3);
+                drawAll(true, static_cast<const uint8_t*>(painted.get_data()), painted.get_width(), painted.get_height(), 3);
             }
             if (frame % 10 != 0) continue;
             // A USB reset at start can leave depth empty while colour keeps coming (Hearsight saw
@@ -380,14 +382,25 @@ Java_dev_sago_realsense_Native_stop(JNIEnv*, jobject) {
     stopLocked();
 }
 
-JNIEXPORT void JNICALL
-Java_dev_sago_realsense_Native_setColorSurface(JNIEnv* env, jobject, jobject surface) {
-    setView(g_colorView, env, surface);
+// Starts drawing the colour (or depth) pictures into [surface]; returns the view's id, 0 if it can't.
+JNIEXPORT jint JNICALL
+Java_dev_sago_realsense_Native_addSurface(JNIEnv* env, jobject, jobject surface, jboolean depth) {
+    ANativeWindow* window = surface ? ANativeWindow_fromSurface(env, surface) : nullptr;
+    if (!window) return 0;
+    std::lock_guard<std::mutex> lock(g_viewsMutex);
+    View v{g_nextViewId++, depth == JNI_TRUE, window};
+    g_views.push_back(v);
+    return v.id;
 }
 
+// Stops drawing into a view; after this returns, its surface may be released.
 JNIEXPORT void JNICALL
-Java_dev_sago_realsense_Native_setDepthSurface(JNIEnv* env, jobject, jobject surface) {
-    setView(g_depthView, env, surface);
+Java_dev_sago_realsense_Native_removeSurface(JNIEnv*, jobject, jint id) {
+    std::lock_guard<std::mutex> lock(g_viewsMutex);
+    auto it = std::find_if(g_views.begin(), g_views.end(), [id](const View& v) { return v.id == id; });
+    if (it == g_views.end()) return;
+    ANativeWindow_release(it->window);
+    g_views.erase(it);
 }
 
 // [frames a second, metres at the middle of the depth image, frames since start, 1 while frames are

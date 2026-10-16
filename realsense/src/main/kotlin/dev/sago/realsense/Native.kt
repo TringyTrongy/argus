@@ -20,9 +20,11 @@ internal object Native {
     /** Stops streaming; waits up to a fifth of a second for the stream thread. */
     external fun stop()
 
-    external fun setColorSurface(surface: Surface?)
+    /** Starts drawing the colour (or [depth]) pictures into [surface]: the view's id, 0 if it can't. */
+    external fun addSurface(surface: Surface, depth: Boolean): Int
 
-    external fun setDepthSurface(surface: Surface?)
+    /** Stops drawing into a view; after this returns, its surface may be released. */
+    external fun removeSurface(id: Int)
 
     /** [frames a second, metres at the middle of the depth image, frames since start, 1 while frames come, depth coverage]. */
     external fun stats(out: FloatArray)

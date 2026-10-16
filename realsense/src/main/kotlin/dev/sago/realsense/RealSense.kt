@@ -236,9 +236,14 @@ class RealSense(context: Context) {
         }
     }
 
-    fun setColorSurface(surface: Surface?) = Native.setColorSurface(surface)
-
-    fun setDepthSurface(surface: Surface?) = Native.setDepthSurface(surface)
+    /**
+     * Draws the colour pictures (or the coloured depth map, for [depth]) into [surface] until the
+     * returned handle is closed; close it before releasing the surface. Any number of views may show.
+     */
+    fun show(surface: Surface, depth: Boolean): AutoCloseable {
+        val id = Native.addSurface(surface, depth)
+        return AutoCloseable { if (id != 0) Native.removeSurface(id) }
+    }
 
     fun stats(): Stats {
         val s = FloatArray(5)

@@ -1,9 +1,6 @@
 package dev.sago.app.ui
 
 import android.Manifest
-import android.graphics.SurfaceTexture
-import android.view.Surface
-import android.view.TextureView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -60,7 +57,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.sago.app.R
@@ -187,12 +183,12 @@ private fun Feeds(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth > maxHeight
         val color: @Composable (Modifier) -> Unit = { m ->
-            Pane(stringResource(R.string.rs_colour), null, m) { Picture(camera::setColorSurface) }
+            Pane(stringResource(R.string.rs_colour), null, m) { CameraPicture(camera, depth = false, Modifier.fillMaxSize()) }
         }
         val depthReading = if (reading > 0f) stringResource(R.string.rs_reading, metres(reading)) else stringResource(R.string.rs_reading_none)
         val depth: @Composable (Modifier) -> Unit = { m ->
             Pane(stringResource(R.string.rs_depth), depthReading, m) {
-                Picture(camera::setDepthSurface)
+                CameraPicture(camera, depth = true, Modifier.fillMaxSize())
                 Mark(markX, markY, depthReading, onMark)
             }
         }
@@ -251,37 +247,6 @@ private fun Pane(label: String, reading: String?, modifier: Modifier, content: @
                 .background(MaterialTheme.colorScheme.surfaceContainer),
         ) { content() }
     }
-}
-
-/** A TextureView the camera draws into; it hands its surface over while it exists. */
-@Composable
-private fun Picture(attach: (Surface?) -> Unit) {
-    AndroidView(
-        factory = { context ->
-            TextureView(context).apply {
-                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                    private var surface: Surface? = null
-
-                    override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
-                        texture.setDefaultBufferSize(RealSense.COLOR_WIDTH, RealSense.COLOR_HEIGHT)
-                        surface = Surface(texture).also(attach)
-                    }
-
-                    override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
-                        attach(null)
-                        surface?.release()
-                        surface = null
-                        return true
-                    }
-
-                    override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
-
-                    override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
-                }
-            }
-        },
-        modifier = Modifier.fillMaxSize(),
-    )
 }
 
 /** The ring where the distance is read; tapping the picture moves it there. */

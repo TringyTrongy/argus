@@ -17,6 +17,9 @@
     <!-- Status and captions. Instrument markings are lower case on purpose. -->
     <string name="status_ready">on this phone · %1$s</string>
     <string name="status_online">online · searching</string>
+    <!-- The RealSense is streaming for Sago: its lamp is lit ink (green is the internet's). -->
+    <string name="status_camera">camera on</string>
+    <string name="status_online_camera">online · camera on</string>
     <string name="status_loading">warming up</string>
     <string name="status_missing">no model</string>
     <string name="status_failed">model error</string>
@@ -209,6 +212,8 @@
     <!-- The RealSense camera screen (ui/RealSenseScreen). Markings are lower-case. -->
     <string name="rs_title">RealSense camera</string>
     <string name="cd_realsense">RealSense camera</string>
+    <string name="cd_camera_monitor">What the RealSense camera sees, live</string>
+    <string name="cd_camera_monitor_open">open the RealSense camera</string>
     <string name="rs_colour">colour</string>
     <string name="rs_depth">depth</string>
     <string name="rs_reading">at the mark · %1$s</string>
