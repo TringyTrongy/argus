@@ -69,7 +69,6 @@ import kotlinx.coroutines.delay
  * The RealSense camera's two pictures, colour above depth, so the person (or whoever helps them) can
  * aim it and see that it works, with the distance at a mark on the depth picture. Streaming runs
  * while this screen is in view; Sago's questions use the same camera on their own.
- * Mockup: design/mockups/realsense.html.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

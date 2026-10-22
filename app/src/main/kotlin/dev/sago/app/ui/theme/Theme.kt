@@ -17,7 +17,7 @@ import androidx.compose.ui.unit.sp
 
 /*
  * Rams Receiver: warm grey enamel (light) and anthracite (dark), one orange key, a green lamp
- * that lights only while the internet is in use. Values come from design/mockups/conversation.html.
+ * that lights only while the internet is in use.
  */
 
 private val Light = lightColorScheme(

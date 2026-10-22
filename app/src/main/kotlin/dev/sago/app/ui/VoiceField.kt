@@ -61,7 +61,6 @@ import kotlin.math.sin
  * bezel, and closes back into the circle when the camera stops. The bezel's holes show the voice as the
  * grille's do: light climbing both sides from the bottom with the level while listening, waves rising
  * while speaking, a lit arc circling while thinking. Changes of state fade over [BLEND_MS].
- * Mockup: design/mockups/camera-viewfinder.html.
  */
 @Composable
 fun VoiceField(

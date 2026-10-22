@@ -15,7 +15,7 @@ enum class Route {
 }
 
 /**
- * Rules first, model second, biased towards searching (research/sago-stack.md §7). Runs on the
+ * Rules first, model second, biased towards searching. Runs on the
  * transcript in well under a millisecond.
  */
 object FreshnessRouter {

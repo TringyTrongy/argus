@@ -26,7 +26,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Runs the Milestone 1 suites (research/sago-stack.md §9) for one model and writes a JSON report.
+ * Runs the Milestone 1 suites for one model and writes a JSON report.
  *
  * Device layout under getExternalFilesDir(null):
  *   models/gemma-4-E2B-it.litertlm, models/gemma-4-E4B-it.litertlm   (adb push)

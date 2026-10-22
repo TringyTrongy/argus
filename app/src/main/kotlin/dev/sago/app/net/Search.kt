@@ -25,7 +25,7 @@ interface SearchBackend {
     suspend fun search(query: String, recency: Recency?): List<SearchResult>
 }
 
-/** Exa search with highlights (research/sago-stack.md §7: the default primary). */
+/** Exa search with highlights. */
 class ExaSearch(private val key: String) : SearchBackend {
     override val name = "Exa"
 

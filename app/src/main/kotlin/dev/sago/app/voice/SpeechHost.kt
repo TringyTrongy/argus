@@ -42,7 +42,7 @@ data class VoiceOption(val id: String, val label: String, val detail: String)
  * Loads and keeps the speech models: Silero VAD, Moonshine Small (streaming ASR) and the voice.
  * The voice is the user's choice from [voices]; by default Android's own TTS when an offline voice
  * is installed (first audio ~50 ms on the OnePlus 15), otherwise the bundled sherpa Pocket voice
- * (~0.3 s). Kokoro measured slower than real time there (research/bench-2026-10-12.md). Model files
+ * (~0.3 s). Kokoro measured slower than real time there. Model files
  * live under speech/ and are pushed with adb during development.
  */
 class SpeechHost(private val context: Context, private val settings: Settings, private val scope: CoroutineScope) {

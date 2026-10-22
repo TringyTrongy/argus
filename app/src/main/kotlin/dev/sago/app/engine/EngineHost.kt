@@ -36,7 +36,7 @@ sealed interface EngineState {
  * Owns the one LiteRT-LM engine in the process. Every model call runs on a single dedicated thread,
  * so loading and inference never touch the main thread and never overlap.
  *
- * Model choice (measured on the OnePlus 15, research/bench-2026-10-12.md): E4B by default, with
+ * Model choice (measured on the OnePlus 15): E4B by default, with
  * speculative decoding (MTP) on; E2B while the phone is warm or memory is tight. Swaps happen only
  * between turns ([maybeSwap]).
  */
