@@ -1,13 +1,13 @@
-# Sago
+# Argus
 
-An offline voice assistant for Android. Speech recognition, the language model and the voice all run on the phone. The internet is used only for web searches, and a lamp in the UI lights whenever it is.
+An offline voice assistant for Android. Speech recognition, the language model and the voice all run on the phone. The internet is used only for web searches, and a lamp in the UI lights whenever it is. On the phone the app is called Sago, and that is the name it answers to.
 
 Built for and tested on a OnePlus 15 (Snapdragon 8 Elite Gen 5, 16 GB, Android 16).
 
 ## What it does
 
 - **Talk or type.** Push to talk or say "Hey Sago". Interrupt it any time by speaking.
-- **Default assistant.** It replaces the system assistant, so a long press opens Sago over any app, and it can see the screen you're on.
+- **Default assistant.** It replaces the system assistant, so a long press opens it over any app, and it can see the screen you're on.
 - **Phone control.** Opens apps and settings, searches inside apps, sets timers and alarms, and controls the torch and volume. With its accessibility service on, it taps, scrolls and types for you. Say "command, …" for a run of actions.
 - **Only my voice.** Optionally answers only the owner's voice, from a voiceprint trained on five sentences.
 - **Depth camera.** With an Intel RealSense D455 on the USB-C port, "what's in front of me?" gives measured distances and a description written for someone who can't see. A live colour and depth view is one tap away.
@@ -30,7 +30,7 @@ Kotlin and Jetpack Compose (Material 3).
 
 | Module | Contents |
 |---|---|
-| `:app` | The Sago app (`dev.sago.app`) |
+| `:app` | The app (`dev.sago.app`) |
 | `:core` | Model and speech engines |
 | `:realsense` | The RealSense camera: native librealsense and a Kotlin wrapper |
 | `:bench` | A benchmark app for the models and speech engines |
